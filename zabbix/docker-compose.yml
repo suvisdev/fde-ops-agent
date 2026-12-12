@@ -1,0 +1,76 @@
+# Zabbix 7.0 LTS — 숙제 01 (서버에 Zabbix 설치, 로그 수집)
+# 실습 서버(메모리 약 1.9GB)에 맞춰 컨테이너마다 메모리 상한을 둔다. 네 개 합쳐 최대 약 700MB.
+# DB 비밀번호는 서버의 zabbix/.env 에만 있다(레포에는 없음, .gitignore).
+# 웹 화면은 서버 안(127.0.0.1:8081)에만 연다. 내 PC에서는 SSH 터널로 본다:
+#   ssh -L 8081:127.0.0.1:8081 fde-server  →  브라우저 http://localhost:8081
+name: fde-zabbix
+
+x-db-env: &db-env
+  DB_SERVER_HOST: postgres
+  POSTGRES_DB: zabbix
+  POSTGRES_USER: zabbix
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?zabbix/.env 에 POSTGRES_PASSWORD 가 필요}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: zabbix
+      POSTGRES_USER: zabbix
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?zabbix/.env 에 POSTGRES_PASSWORD 가 필요}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U zabbix -d zabbix"]
+      interval: 10s
+      retries: 10
+
+  # 수집해 온 값을 저장하고 경보를 판단하는 본체
+  zabbix-server:
+    image: zabbix/zabbix-server-pgsql:alpine-7.0-latest
+    restart: unless-stopped
+    environment:
+      <<: *db-env
+      ZBX_CACHESIZE: 32M
+      ZBX_STARTPOLLERS: "3"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 256m
+
+  # 이 서버 자신을 재는 측정기. 본체와 같은 네트워크 공간을 써서 기본 호스트("Zabbix server", 127.0.0.1:10050)가 그대로 맞는다.
+  # 호스트의 로그(/var/log)를 읽기 전용으로 붙인다. 로그 파일을 읽으려고 root로 돈다.
+  zabbix-agent:
+    image: zabbix/zabbix-agent2:alpine-7.0-latest
+    restart: unless-stopped
+    network_mode: "service:zabbix-server"
+    pid: host
+    user: root
+    environment:
+      ZBX_HOSTNAME: Zabbix server
+      ZBX_SERVER_HOST: 127.0.0.1
+      ZBX_SERVER_ACTIVE: 127.0.0.1
+    volumes:
+      - /var/log:/var/log:ro
+    depends_on:
+      - zabbix-server
+    mem_limit: 64m
+
+  # 웹 화면
+  zabbix-web:
+    image: zabbix/zabbix-web-nginx-pgsql:alpine-7.0-latest
+    restart: unless-stopped
+    environment:
+      <<: *db-env
+      ZBX_SERVER_HOST: zabbix-server
+      PHP_TZ: Asia/Seoul
+    ports:
+      - "127.0.0.1:8081:8080"
+    depends_on:
+      - zabbix-server
+    mem_limit: 192m
+
+volumes:
+  pgdata:
