@@ -1,6 +1,7 @@
 # .github/workflows/deploy.yml
 # main에 push하면(또는 Actions 탭 Run workflow) GitHub 러너가 SSH로 실습 서버에 들어가
-# 서버가 이 레포를 직접 받아(git fetch/reset) docker compose로 다시 빌드·실행한다. 러너는 리모컨 역할만 한다.
+# 서버가 이 레포를 직접 받는다(git fetch/reset). 러너는 리모컨 역할만 한다.
+# 서버의 Caddy가 ~/fde-ops-agent/site 를 80번으로 직접 보여 주므로, 받기만 하면 바로 반영된다(앱 컨테이너 없음).
 # 쓰는 Secrets: SSH_HOST(서버 공인 IP) · SSH_USER(ubuntu) · SSH_PRIVATE_KEY(배포 전용 키의 개인키)
 name: Deploy
 
@@ -28,6 +29,4 @@ jobs:
             cd ~/fde-ops-agent || git clone git@github.com:suvisdev/fde-ops-agent.git ~/fde-ops-agent && cd ~/fde-ops-agent
             git fetch origin main && git reset --hard origin/main
             git rev-parse --short HEAD > site/version.txt
-            docker compose up -d --build
-            for i in 1 2 3 4 5; do curl -fsS -o /dev/null http://127.0.0.1:8080/ && break; sleep 2; done
-            echo "서버 안 확인: $(curl -fsS http://127.0.0.1:8080/version.txt)"
+            echo "서버 안 확인: $(curl -fsS http://127.0.0.1/version.txt)"
