@@ -1,14 +1,13 @@
 # 실습 서버(메모리 약 1.9GB)에서 도는 서비스. 컨테이너마다 메모리 상한을 둔다.
-# 바깥 80번은 서버의 Caddy가 받아 127.0.0.1:8080 으로 넘긴다.
+# 포트는 서버 안(127.0.0.1)에만 연다. 바깥 80번은 서버의 Caddy가 받아 127.0.0.1:8080 으로 넘긴다.
 name: fde-ops-agent
 
 services:
   status:
-    image: nginx:1.27-alpine
+    build: .
+    image: fde-ops-agent-status
     container_name: fde-status
     restart: unless-stopped
     ports:
       - "127.0.0.1:8080:80"
-    volumes:
-      - ./site:/usr/share/nginx/html:ro
     mem_limit: 64m

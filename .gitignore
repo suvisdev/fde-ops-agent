@@ -1,5 +1,5 @@
 .env
 *.pem
-deploy/site/version.txt
+site/version.txt
 __pycache__/
 .venv/

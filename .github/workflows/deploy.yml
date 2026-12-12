@@ -1,6 +1,8 @@
-# main push(또는 수동 실행) → 러너가 deploy/ 를 실습 서버로 복사 → 서버에서 docker compose up.
-# 비공개 레포라 서버가 GitHub에서 직접 clone하지 않는다(추가 자격 증명이 필요해져서). 러너가 체크아웃해 SSH로 넘긴다.
-name: deploy
+# .github/workflows/deploy.yml
+# main에 push하면(또는 Actions 탭 Run workflow) GitHub 러너가 SSH로 실습 서버에 들어가
+# 서버가 이 레포를 직접 받아(git fetch/reset) docker compose로 다시 빌드·실행한다. 러너는 리모컨 역할만 한다.
+# 쓰는 Secrets: SSH_HOST(서버 공인 IP) · SSH_USER(ubuntu) · SSH_PRIVATE_KEY(배포 전용 키의 개인키)
+name: Deploy
 
 on:
   push:
@@ -16,37 +18,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-
-      - name: 배포 폴더에 커밋 번호 남기기
-        run: git rev-parse --short HEAD > deploy/site/version.txt
-
-      - name: deploy/ 를 서버로 복사
-        uses: appleboy/scp-action@v1
-        with:
-          host: ${{ secrets.SSH_HOST }}
-          username: ${{ secrets.SSH_USER }}
-          key: ${{ secrets.SSH_PRIVATE_KEY }}
-          source: deploy
-          target: ~/apps/fde-ops-agent
-          rm: true
-
-      - name: 서버에서 compose 다시 띄우기
-        uses: appleboy/ssh-action@v1
+      - uses: appleboy/ssh-action@v1
         with:
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           script: |
             set -e
-            cd ~/apps/fde-ops-agent/deploy
-            # scp-action(rm: true)이 deploy/ 를 지우고 새로 만들어서, 그대로 두면 컨테이너가 지워진 옛 폴더를 붙잡고 있다(403).
-            # 그래서 매번 컨테이너를 새로 만든다.
-            docker compose up -d --remove-orphans --force-recreate
+            cd ~/fde-ops-agent || git clone https://github.com/suvisdev/fde-ops-agent.git ~/fde-ops-agent && cd ~/fde-ops-agent
+            git fetch origin main && git reset --hard origin/main
+            git rev-parse --short HEAD > site/version.txt
+            docker compose up -d --build
             for i in 1 2 3 4 5; do curl -fsS -o /dev/null http://127.0.0.1:8080/ && break; sleep 2; done
             echo "서버 안 확인: $(curl -fsS http://127.0.0.1:8080/version.txt)"
-
-      - name: 밖에서 접속 확인
-        run: |
-          curl -fsS --retry 5 --retry-delay 3 --retry-all-errors \
-            -o /dev/null -w 'http %{http_code}\n' "http://${{ secrets.SSH_HOST }}/"
