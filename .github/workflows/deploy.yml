@@ -40,7 +40,9 @@ jobs:
           script: |
             set -e
             cd ~/apps/fde-ops-agent/deploy
-            docker compose up -d --remove-orphans
+            # scp-action(rm: true)이 deploy/ 를 지우고 새로 만들어서, 그대로 두면 컨테이너가 지워진 옛 폴더를 붙잡고 있다(403).
+            # 그래서 매번 컨테이너를 새로 만든다.
+            docker compose up -d --remove-orphans --force-recreate
             for i in 1 2 3 4 5; do curl -fsS -o /dev/null http://127.0.0.1:8080/ && break; sleep 2; done
             echo "서버 안 확인: $(curl -fsS http://127.0.0.1:8080/version.txt)"
 
