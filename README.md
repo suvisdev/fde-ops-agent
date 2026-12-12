@@ -11,6 +11,7 @@ FDE 강의 4강 숙제용 프로젝트. 발급받은 실습 서버(Tencent Light
 ```text
 .github/workflows/deploy.yml   main push → 러너가 SSH로 서버 접속 → 서버가 git fetch/reset
 site/                          상태 페이지 (서버의 Caddy가 직접 보여 줌)
+zabbix/docker-compose.yml      Zabbix 7.0 (postgres·server·agent2·web). 웹은 127.0.0.1:8081, SSH 터널로 접속
 docs/                          계획, 설계 문서
 ```
 
