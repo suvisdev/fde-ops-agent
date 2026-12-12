@@ -1,0 +1,50 @@
+# main push(또는 수동 실행) → 러너가 deploy/ 를 실습 서버로 복사 → 서버에서 docker compose up.
+# 비공개 레포라 서버가 GitHub에서 직접 clone하지 않는다(추가 자격 증명이 필요해져서). 러너가 체크아웃해 SSH로 넘긴다.
+name: deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 배포 폴더에 커밋 번호 남기기
+        run: git rev-parse --short HEAD > deploy/site/version.txt
+
+      - name: deploy/ 를 서버로 복사
+        uses: appleboy/scp-action@v1
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          source: deploy
+          target: ~/apps/fde-ops-agent
+          rm: true
+
+      - name: 서버에서 compose 다시 띄우기
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          script: |
+            set -e
+            cd ~/apps/fde-ops-agent/deploy
+            docker compose up -d --remove-orphans
+            for i in 1 2 3 4 5; do curl -fsS -o /dev/null http://127.0.0.1:8080/ && break; sleep 2; done
+            echo "서버 안 확인: $(curl -fsS http://127.0.0.1:8080/version.txt)"
+
+      - name: 밖에서 접속 확인
+        run: |
+          curl -fsS --retry 5 --retry-delay 3 --retry-all-errors \
+            -o /dev/null -w 'http %{http_code}\n' "http://${{ secrets.SSH_HOST }}/"

@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>fde-ops-agent</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 40rem; margin: 4rem auto; padding: 0 1rem; line-height: 1.6; }
+    code { background: #f2f2f2; padding: 0 .3rem; border-radius: 4px; }
+  </style>
+</head>
+<body>
+  <h1>fde-ops-agent 실습 서버</h1>
+  <p>서버 모니터링(Zabbix) + MCP + 진단 에이전트 숙제용 서버입니다.</p>
+  <p>지금 떠 있는 커밋: <code id="v">확인 중</code></p>
+  <script>
+    fetch("version.txt").then(r => r.text()).then(t => { document.getElementById("v").textContent = t.trim(); });
+  </script>
+</body>
+</html>
