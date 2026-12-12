@@ -21,5 +21,5 @@ docs/                          계획, 설계 문서
 - main에 push하면 `Deploy` 워크플로가 돈다. Actions 탭의 Run workflow로도 돌릴 수 있다.
 - Repository secret 3개: `SSH_HOST`(서버 공인 IP), `SSH_USER`(`ubuntu`), `SSH_PRIVATE_KEY`(배포 전용 키의 개인키). 키와 IP는 레포 파일에 쓰지 않는다.
 - 서버 쪽 준비(한 번): Docker와 compose, `ubuntu` 계정 docker 그룹, Caddy `:80 → 127.0.0.1:8080`.
-- 서버는 `~/fde-ops-agent` 에 이 레포를 받아 그 자리에서 빌드한다(공개 레포라 추가 열쇠 없이 clone).
+- 서버는 `~/fde-ops-agent` 에 이 레포를 SSH로 받아 그 자리에서 빌드한다. 서버의 `~/.ssh/deploy_key`(레포 Deploy key, 읽기 전용)를 쓰므로 비공개로 바꿔도 받을 수 있다.
 - 확인: 브라우저에서 `http://<서버 IP>/` → 상태 페이지와 배포한 커밋 번호.

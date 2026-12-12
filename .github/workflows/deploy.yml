@@ -25,7 +25,7 @@ jobs:
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           script: |
             set -e
-            cd ~/fde-ops-agent || git clone https://github.com/suvisdev/fde-ops-agent.git ~/fde-ops-agent && cd ~/fde-ops-agent
+            cd ~/fde-ops-agent || git clone git@github.com:suvisdev/fde-ops-agent.git ~/fde-ops-agent && cd ~/fde-ops-agent
             git fetch origin main && git reset --hard origin/main
             git rev-parse --short HEAD > site/version.txt
             docker compose up -d --build
