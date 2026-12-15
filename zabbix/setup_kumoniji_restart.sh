@@ -8,7 +8,11 @@ set -euo pipefail
 cd "$(dirname "$0")"
 [ -f bot.env ] || { echo "먼저 setup_discord_bot.sh 로 봇을 설정하세요."; exit 1; }
 
-mkdir -p keys && chmod 755 keys   # 폴더는 내 것(다시 실행 가능), 안의 열쇠 파일만 봇(nobody) 것
+# 폴더는 내 것(다시 실행 가능), 안의 열쇠 파일만 봇(nobody) 것.
+# 봇 컨테이너가 먼저 떠 있으면 Docker 가 빈 keys 폴더를 root 소유로 만들어 두므로 주인을 나로 바꾼다.
+mkdir -p keys 2>/dev/null || sudo mkdir -p keys
+[ -O keys ] || sudo chown "$(id -u):$(id -g)" keys
+chmod 755 keys
 if [ ! -f keys/kumoniji_restart ]; then
   ssh-keygen -q -t ed25519 -N "" -C "fde-ops-bot kumoniji restart" -f keys/kumoniji_restart
   echo "재시작 전용 열쇠를 만들었습니다: zabbix/keys/kumoniji_restart"
