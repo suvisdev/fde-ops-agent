@@ -8,7 +8,8 @@
 | 1 | 서버에 Zabbix를 가볍게 설치하고 서버 자신의 상태와 로그 수집 | 숙제 01 | 완료 (12-12) — Zabbix 7.0, 서버 지표 + 로그 아이템 2개(syslog, auth.log, 30초, 7일 보관). 관리자 비밀번호 변경, 읽기용 API 토큰은 서버 `zabbix/mcp.env` 에만 |
 | 2 | Zabbix 정보를 읽기 전용 MCP 도구로 감싸기 | 숙제 02 | 완료 (12-15) — `mcp-zabbix/`, 도구 3개(get_server_status, get_recent_problems, search_logs), 읽기 메서드만 허용, 127.0.0.1:8090 |
 | 3 | 에이전트가 MCP로 서버 상태 확인 + 메모리(실습 03) | 숙제 03, 실습 03 | 완료 (12-15) — `agent/`, `./ask.sh "질문"`. 모델 어댑터 `--model claude|qwen|gemma` (기본 Claude Haiku 5.5). 실제 질문과 메모리 이어 묻기 시험 통과 |
-| 4 | 다른 로그 MCP와 에이전트 협업 구조는 설계 문서로 | 숙제 04, 협업 고민 | |
+| 4 | 다른 로그도 MCP로 | 숙제 04 | 완료 (12-15) — 웹 접속 기록(Caddy JSON)과 컨테이너 로그(syslog 드라이버 → `/var/log/docker-containers.log`)를 Zabbix 가 수집. MCP `search_logs` 에 web, docker 추가, `get_web_summary` 추가. Docker 소켓은 열지 않음 |
+| 5 | 에이전트 협업 구조 설계 문서 (dev, deploy, 총괄 Agent) | 고민해 보기 | |
 
 ## 제약
 
