@@ -272,6 +272,12 @@ async def run(question: str, thread: str, run_spoke, summarize_llm):
     return out["final"], out["envelopes"]
 
 
+# 따로 뜬 담당이 돌려준 토큰 사용량을 모으는 곳(평가 스크립트가 켠다). 같은 프로그램 안의 호출은 콜백이 센다.
+import contextvars  # noqa: E402
+
+REMOTE_USAGE: contextvars.ContextVar = contextvars.ContextVar("remote_usage", default=None)
+
+
 class SpokeDown(Exception):
     """따로 뜬 담당에게 닿지 못했거나 담당이 실패를 알렸다."""
 
@@ -332,6 +338,9 @@ def a2a_runner(urls: dict, local=None, transport=None):
         if "error" in body:
             raise SpokeDown(body["error"].get("message", "오류"))
         task_obj = body.get("result") or {}
+        sink = REMOTE_USAGE.get()
+        if sink is not None:
+            sink.append((task_obj.get("metadata") or {}).get("usage") or {})
         parts = [p for a in task_obj.get("artifacts") or [] for p in a.get("parts") or []]
         text = "\n".join(p["text"] for p in parts if p.get("kind") == "text")
         if (task_obj.get("status") or {}).get("state") != "completed":

@@ -76,12 +76,16 @@ def make_app(name: str, run_task):
         if not text:
             return rpc_error(rid, -32602, "글(text part)이 없음")
         ctx = msg.get("contextId") or str(uuid.uuid4())
+        from langchain_core.callbacks import get_usage_metadata_callback
+
         async with busy:
-            try:
-                answer, calls = await run_task(text)
-                state, parts = "completed", [{"kind": "text", "text": answer}]
-            except Exception as e:  # 담당 안의 실패는 Task 상태로 알린다(총괄이 "응답 실패"로 적는다)
-                state, parts, calls = "failed", [{"kind": "text", "text": f"담당 안에서 실패: {type(e).__name__}"}], []
+            with get_usage_metadata_callback() as cb:  # 이 일에 쓴 모델 토큰(총괄이 비용을 합산하도록 돌려준다)
+                try:
+                    answer, calls = await run_task(text)
+                    state, parts = "completed", [{"kind": "text", "text": answer}]
+                except Exception as e:  # 담당 안의 실패는 Task 상태로 알린다(총괄이 "응답 실패"로 적는다)
+                    state, parts, calls = "failed", [{"kind": "text", "text": f"담당 안에서 실패: {type(e).__name__}"}], []
+            usage = {m: {"input_tokens": u.get("input_tokens", 0), "output_tokens": u.get("output_tokens", 0)} for m, u in cb.usage_metadata.items()}
         task = {
             "kind": "task", "id": str(uuid.uuid4()), "contextId": ctx,
             "status": {"state": state, "timestamp": dt.datetime.now(dt.timezone.utc).isoformat()},
@@ -89,7 +93,7 @@ def make_app(name: str, run_task):
                 "artifactId": str(uuid.uuid4()), "name": "diagnosis",
                 "parts": parts + [{"kind": "data", "data": {"evidence": [{"tool": n, "args": a} for n, a in calls]}}],
             }],
-            "metadata": {"spoke": name},
+            "metadata": {"spoke": name, "usage": usage},
         }
         return JSONResponse({"jsonrpc": "2.0", "id": rid, "result": task})
 
