@@ -12,6 +12,7 @@
   DISCORD_BOT_TOKEN   봇 토큰 (비밀)
   DISCORD_OWNER_ID    내 디스코드 사용자 ID (숫자)
   DISCORD_CHANNEL_ID  경보가 오는 채널 ID (숫자)
+  A2A_MODE            1 이면 운영 팀(team.py: 총괄 + 진단 담당 + 쿠모니지 담당)이 답한다. 없으면 지금처럼 에이전트 하나
 """
 import asyncio
 import os
@@ -27,6 +28,9 @@ TOKEN = os.environ.get("DISCORD_BOT_TOKEN", "")
 OWNER = int(os.environ.get("DISCORD_OWNER_ID", "0") or 0)
 CHANNEL = int(os.environ.get("DISCORD_CHANNEL_ID", "0") or 0)
 MODEL = os.environ.get("DEFAULT_MODEL", "claude")
+A2A = os.environ.get("A2A_MODE", "") == "1"
+if A2A:
+    import team
 
 ALERT_PROMPT = """Zabbix 경보가 방금 디스코드로 왔다. 도구로 지금 상태를 확인하고 분석해라.
 반드시 get_service_checks 와 get_recent_problems 를 먼저 보고, 필요하면 로그도 본다.
@@ -75,9 +79,14 @@ async def reply(where, question: str, thread_key: str):
     async with lock:
         async with where.typing():
             try:
-                text, calls = await answer(question, thread_key, MODEL)
-                used = ", ".join(sorted({n for n, _ in calls})) or "없음"
-                text = f"{text}\n\n-# 쓴 도구: {used}"
+                if A2A:  # 총괄이 담당에게 나눠 맡기고, 누가 일했는지 함께 보인다
+                    text, calls, who, incident = await team.handle(question, thread_key, MODEL)
+                    used = ", ".join(sorted({n for n, _ in calls})) or "없음"
+                    text = f"{text}\n\n-# 담당: {' → '.join(who) or '없음'} · 쓴 도구: {used} · 사건 {incident}"
+                else:
+                    text, calls = await answer(question, thread_key, MODEL)
+                    used = ", ".join(sorted({n for n, _ in calls})) or "없음"
+                    text = f"{text}\n\n-# 쓴 도구: {used}"
             except Exception as e:  # 답을 못 해도 봇은 살아 있어야 한다
                 print("오류:", repr(e), flush=True)
                 text = friendly(e)

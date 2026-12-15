@@ -1,0 +1,305 @@
+"""운영 팀 (A2A 1단계): 총괄 하나 + 담당 둘, 별 모양(스타 토폴로지).
+
+설계: docs/COLLAB_DESIGN.md. 담당끼리는 직접 말하지 않고 모든 메시지가 총괄을 거친다.
+
+  사람(디스코드) → 총괄 ─┬─ 진단 담당(zabbix): 실습 서버, 내 서비스 바깥 점검, 경보 기록
+                          └─ 쿠모니지 담당(kumoniji): 쿠모니지 게임 서버 로그, /health, VM 상태
+
+- 담당은 각자 정해진 도구만 받는다(코드로 나눔). 모두 읽기 전용이다. 재시작 같은 쓰기는 여기 없고, 봇의 승인 버튼만 한다.
+- 담당의 답은 같은 봉투(envelope)에 담긴다. 답 끝의 끝 표시를 보고 총괄이 다음 차례를 정한다(LangGraph).
+    [[DONE]] 끝 / [[NEED_INFO:담당]] + "질문: ..." 다른 담당에게 물어 달라 / [[NEED_HUMAN]] 사람 판단이 필요하다
+- 총괄의 길 고르기는 모델이 아니라 규칙이다(예측 가능, 시험 가능). 모델은 담당들의 보고를 한 번에 정리할 때만 쓴다.
+  담당 하나가 바로 끝내면 정리도 건너뛴다(호출 1번 = 지금 단일 에이전트와 같은 비용).
+- 안전장치: 사건당 담당 차례 A2A_MAX_TURNS(기본 4), 같은 담당에게 같은 질문 다시 금지, 자기 자신에게 묻기 금지,
+  담당 하나가 A2A_SPOKE_TIMEOUT 초(기본 90) 안에 답 못 하면 "응답 없음"으로 적고 나머지로 결론.
+- 기록: 봉투는 /data/team.db 의 envelopes 표에 사건 id 와 함께 남는다. 스레드별 앞 대화도 같은 파일에(이어 묻기용).
+
+사용:
+  python team.py "쿠모니지 괜찮아?"
+  python team.py --thread t1 "PC 문제야?"
+  python team.py --show inc-1215-153000-ab12     # 사건 하나의 봉투 보기
+"""
+import argparse
+import asyncio
+import json
+import os
+import re
+import sqlite3
+import time
+import uuid
+from typing import TypedDict
+
+TEAM_DB = os.environ.get("TEAM_DB", "/data/team.db")
+MAX_TURNS = int(os.environ.get("A2A_MAX_TURNS", "4"))
+SPOKE_TIMEOUT = float(os.environ.get("A2A_SPOKE_TIMEOUT", "90"))
+SPOKE_STEPS = int(os.environ.get("MAX_STEPS", "12"))
+
+SPOKES = {
+    "zabbix": {
+        "title": "진단 담당",
+        "tools": ["get_server_status", "get_recent_problems", "search_logs", "get_web_summary", "get_service_checks"],
+        "duty": """실습 서버(Zabbix 로 감시 중)와 내 서비스의 바깥 점검(Mova, 홈 AI, News 화면과 백엔드 /health, 쿠모니지 /health), WSL 노트북이 켜져 있는지, 경보 기록.
+- get_server_status: CPU, 부하, 메모리, 디스크, 가동 시간. get_recent_problems: 경보 기록(해결된 것 포함, 몇 분 동안)
+- search_logs, get_web_summary: 실습 서버(Caddy, 컨테이너) 기록만 있다. 내 서비스의 로그는 없다
+- get_service_checks: 내 서비스와 WSL 의 지금 상태, 쿠모니지 한 달 가동률
+- 화면(Vercel)은 PC 와 무관하고 백엔드는 WSL 에서 돈다. WSL 이 꺼져서 백엔드가 안 되는 것은 장애가 아니라 "PC 꺼짐"이다
+- 쿠모니지 게임 서버 속 로그는 못 본다. 그게 꼭 필요하면 kumoniji 담당에게 묻는다""",
+    },
+    "kumoniji": {
+        "title": "쿠모니지 담당",
+        "tools": ["get_kumoniji_logs", "get_service_checks", "get_server_status"],
+        "duty": """쿠모니지 게임 서버(구글 클라우드 VM, 실제 사용자가 있음).
+- get_kumoniji_logs: 게임 서버 최근 로그(읽기만). keyword="error" 로 오류만. 로그 시각은 UTC 라 한국 시간은 +9시간
+- get_service_checks: 쿠모니지 /health 와 한 달 가동률(다른 서비스 줄은 네 일이 아니다)
+- get_server_status(host="kumoniji-vm"): VM 속 CPU, 메모리, 디스크(측정기를 아직 안 깔았으면 없다고 나온다)
+- 재시작으로 풀릴 문제(멈춤, 연결 끊김)인지, 코드나 DB 문제라 재시작해도 안 풀릴지 판단한다
+- 재시작은 사람이 디스코드 버튼으로 정한다(진행 중인 판이 사라짐). 재시작이 필요해 보이면 [[NEED_HUMAN]]
+- 실습 서버, PC, 다른 서비스의 상태나 지난 경보 기록이 필요하면 zabbix 담당에게 묻는다""",
+    },
+}
+
+SPOKE_PROMPT = """가장 중요한 규칙: 추측하지 말고 도구로 확인한 값만 근거로 말한다. 너는 읽기만 할 수 있고 서버를 바꿀 수 없다.
+
+너는 운영 팀의 '{title}'({name})이다. 총괄이 일을 맡긴다. 다른 담당과 직접 말하지 않고, 필요하면 총괄에게 부탁한다.
+다른 담당: {others}
+
+맡은 일
+{duty}
+
+답하는 방식 (한국어, 짧게)
+1. 결론 한 줄 (정상 / 주의 / 이상)
+2. 근거: 도구에서 받은 숫자와 측정 시각
+3. 사람이 할 일: 제안만 한다
+그리고 마지막 줄에 끝 표시 하나만 쓴다.
+- [[DONE]]: 맡은 일을 끝냈다
+- [[NEED_INFO:담당이름]]: 다른 담당만 볼 수 있는 정보가 꼭 필요하다. 바로 위 줄에 "질문: (그 담당에게 물을 것 한 줄)"
+- [[NEED_HUMAN]]: 재시작, 설정 변경처럼 사람의 판단이나 승인이 필요하다
+질문에 네 도구로 볼 수 없는 부분(다른 담당의 일)이 있으면 "내 담당이 아니다"로 끝내지 말고 [[NEED_INFO:그 담당]]으로 부탁한다.
+다만 "다른 담당의 보고"에 이미 그 내용이 있으면 다시 묻지 않고 그 보고를 근거로 쓴다.
+
+다시 한 번: 도구 결과에 없는 내용은 지어내지 말고 "확인 못 함"이라고 쓴다. 같은 도구를 같은 인자로 반복 호출하지 않는다.
+시각은 도구가 준 그대로(월-일 시:분) 쓰고 연도를 붙이지 않는다."""
+
+SUMMARY_PROMPT = """너는 운영 팀의 총괄이다. 담당들의 보고를 합쳐 사람에게 한 번에 보고한다.
+보고에 없는 내용은 쓰지 않는다(새로 확인하거나 추측하지 않는다).
+형식 (한국어, 짧게): 결론 한 줄(정상 / 주의 / 이상) → 근거(어느 담당이 무엇으로 확인했는지, 숫자와 시각) → 사람이 할 일.
+사람 판단이 필요하다고 한 담당이 있으면 맨 위에 "사람 판단 필요: (무엇을)"을 쓴다. 담당끼리 말이 다르면 둘 다 적는다.
+응답하지 못한 담당이 있으면 그 사실을 적고, 나머지 보고만으로 결론을 낸다."""
+
+MARK = re.compile(r"\[\[\s*(DONE|NEED_HUMAN|NO_REPLY|END|NEED_INFO\s*:\s*[A-Za-z_]+)\s*\]\]")
+ASK = re.compile(r"^\s*질문\s*[:：]\s*(.+?)\s*$", re.M)
+
+
+def parse(text: str):
+    """담당의 답 → (본문, 끝 표시, 다른 담당에게 물을 것). 끝 표시가 없으면 끝난 것으로 본다."""
+    marks = MARK.findall(text or "")
+    marker = re.sub(r"\s", "", marks[-1]) if marks else "DONE"
+    if marker.startswith("NEED_INFO:"):
+        marker = "NEED_INFO:" + marker.split(":", 1)[1].lower()
+    ask = None
+    body = MARK.sub("", text or "")
+    if marker.startswith("NEED_INFO"):
+        m = ASK.search(body)
+        ask = m.group(1) if m else None
+        body = ASK.sub("", body)
+    return body.strip(), marker, ask
+
+
+def first_spoke(question: str) -> str:
+    q = question.lower()
+    return "kumoniji" if ("쿠모니지" in q or "kumoniji" in q) else "zabbix"
+
+
+def now() -> str:
+    return time.strftime("%m-%d %H:%M:%S")
+
+
+# ---------- 기록 (봉투, 스레드별 앞 대화) ----------
+def _db():
+    con = sqlite3.connect(TEAM_DB, timeout=10)
+    con.execute("CREATE TABLE IF NOT EXISTS envelopes (incident_id TEXT, turn INTEGER, ts TEXT, body TEXT)")
+    con.execute("CREATE TABLE IF NOT EXISTS history (thread TEXT, ts REAL, question TEXT, answer TEXT)")
+    return con
+
+
+def save_envelope(env: dict):
+    with _db() as con:
+        con.execute("INSERT INTO envelopes VALUES (?,?,?,?)", (env["incident_id"], env["turn"], env["at"], json.dumps(env, ensure_ascii=False)))
+
+
+def load_history(thread: str, n: int = 3) -> str:
+    with _db() as con:
+        rows = con.execute("SELECT question, answer FROM history WHERE thread=? ORDER BY ts DESC LIMIT ?", (thread, n)).fetchall()
+    return "\n".join(f"- 물음: {q[:300]}\n  답: {a[:600]}" for q, a in reversed(rows))
+
+
+def save_history(thread: str, question: str, answer: str):
+    with _db() as con:
+        con.execute("INSERT INTO history VALUES (?,?,?,?)", (thread, time.time(), question, answer))
+
+
+def show(incident_id: str):
+    with _db() as con:
+        rows = con.execute("SELECT body FROM envelopes WHERE incident_id=? ORDER BY turn", (incident_id,)).fetchall()
+    for (b,) in rows:
+        print(json.dumps(json.loads(b), ensure_ascii=False, indent=2))
+
+
+# ---------- 총괄 그래프 ----------
+class State(TypedDict, total=False):
+    incident_id: str
+    question: str
+    history: str
+    envelopes: list
+    pending: dict | None   # 다음에 맡길 일 {"to", "ask", "by"}
+    stop: str              # 안전장치로 멈춘 이유
+    final: str
+
+
+def task_for(state: State, to: str, ask: str, by: str) -> str:
+    lines = [f"[사건 {state['incident_id']}] 총괄이 맡긴 일"]
+    if by != "supervisor":
+        lines.append(f"({SPOKES[by]['title']}가 부탁한 질문)")
+    lines.append(ask)
+    if ask != state["question"]:
+        lines.append(f"\n사람의 원래 질문: {state['question']}")
+    if state.get("history"):
+        lines.append(f"\n같은 대화의 앞 내용(그때의 값이다):\n{state['history']}")
+    if state["envelopes"]:
+        lines.append("\n다른 담당의 보고:")
+        lines += [f"- {SPOKES[e['from']]['title']}: {e['body'][:1200]}" for e in state["envelopes"]]
+    return "\n".join(lines)
+
+
+def build_graph(run_spoke, summarize_llm):
+    """run_spoke(name, task) -> (답 글, [(도구, 인자)]). 시험에서는 가짜를 넣는다."""
+    from langgraph.graph import END, StateGraph
+
+    def supervise(state: State):
+        env = state["envelopes"]
+        if not env:
+            return {"pending": {"to": first_spoke(state["question"]), "ask": state["question"], "by": "supervisor"}}
+        last = env[-1]
+        if not last["marker"].startswith("NEED_INFO:"):
+            return {"pending": None}
+        to, ask = last["marker"].split(":", 1)[1], last["ask"] or state["question"]
+        why = None
+        if to not in SPOKES:
+            why = f"모르는 담당 '{to}'에게 묻기"
+        elif to == last["from"]:
+            why = "자기 자신에게 묻기"
+        elif len(env) >= MAX_TURNS:
+            why = f"사건당 {MAX_TURNS}차례 한도"
+        elif any(e["from"] == to and e["given"] == ask for e in env):
+            why = f"{SPOKES[to]['title']}에게 같은 질문 다시 하기"
+        if why:
+            return {"pending": None, "stop": why}
+        return {"pending": {"to": to, "ask": ask, "by": last["from"]}}
+
+    def spoke_node(name: str):
+        async def node(state: State):
+            p = state["pending"]
+            turn = len(state["envelopes"]) + 1
+            try:
+                text, calls = await asyncio.wait_for(run_spoke(name, task_for(state, name, p["ask"], p["by"])), SPOKE_TIMEOUT)
+                body, marker, ask = parse(text)
+            except asyncio.TimeoutError:
+                body, marker, ask, calls = f"{int(SPOKE_TIMEOUT)}초 안에 답하지 못함", "TIMEOUT", None, []
+            env = {
+                "incident_id": state["incident_id"], "turn": turn, "from": name, "to": "supervisor",
+                "type": "diagnosis", "given": p["ask"], "asked_by": p["by"], "body": body, "marker": marker, "ask": ask,
+                "evidence": [{"tool": n, "args": a} for n, a in calls], "at": now(),
+            }
+            save_envelope(env)
+            return {"envelopes": state["envelopes"] + [env], "pending": None}
+
+        return node
+
+    async def summarize(state: State):
+        env, stop = state["envelopes"], state.get("stop")
+        if len(env) == 1 and not stop and env[0]["marker"] != "TIMEOUT":  # 담당 하나로 끝: 정리 호출을 아낀다
+            text = env[0]["body"]
+            if env[0]["marker"] == "NEED_HUMAN":
+                text = "**사람 판단 필요**\n" + text
+        else:
+            reports = "\n\n".join(
+                f"[{SPOKES[e['from']]['title']}, {e['at']}, 끝 표시 {e['marker']}]\n{e['body']}" for e in env)
+            human = f"사람의 질문: {state['question']}\n\n담당들의 보고:\n{reports}"
+            try:
+                from ops_agent import text_of
+
+                text = text_of(await summarize_llm.ainvoke([("system", SUMMARY_PROMPT), ("human", human)]))
+            except Exception as e:  # 정리 모델이 실패해도 보고는 전한다
+                text = f"(총괄 정리 실패: {type(e).__name__}. 담당 보고를 그대로 보냅니다)\n\n{reports}"
+        if stop:
+            text += f"\n\n-# 총괄: 안전장치로 여기서 멈춤 ({stop})"
+        return {"final": text}
+
+    g = StateGraph(State)
+    g.add_node("supervisor", supervise)
+    for name in SPOKES:
+        g.add_node(name, spoke_node(name))
+        g.add_edge(name, "supervisor")
+    g.add_node("summarize", summarize)
+    g.set_entry_point("supervisor")
+    g.add_conditional_edges("supervisor", lambda s: s["pending"]["to"] if s.get("pending") else "summarize",
+                            {**{n: n for n in SPOKES}, "summarize": "summarize"})
+    g.add_edge("summarize", END)
+    return g.compile()
+
+
+async def run(question: str, thread: str, run_spoke, summarize_llm):
+    """그래프 한 번 = 사건 하나. (최종 답, 봉투 목록)."""
+    incident = f"inc-{time.strftime('%m%d-%H%M%S')}-{uuid.uuid4().hex[:4]}"
+    graph = build_graph(run_spoke, summarize_llm)
+    out = await graph.ainvoke(
+        {"incident_id": incident, "question": question, "history": load_history(thread), "envelopes": [], "pending": None},
+        {"recursion_limit": 2 * MAX_TURNS + 4},
+    )
+    save_history(thread, question, out["final"])
+    return out["final"], out["envelopes"]
+
+
+async def handle(question: str, thread: str, choice: str):
+    """디스코드 봇과 CLI 가 부른다. (답 글, [(도구, 인자)], 차례대로 일한 담당 이름 목록)."""
+    from langchain.agents import create_agent
+
+    from ops_agent import load_tools, make_llm, text_of
+
+    tools, llm = await load_tools(), make_llm(choice)
+
+    async def run_spoke(name: str, task: str):
+        spec = SPOKES[name]
+        mine = [t for t in tools if t.name in spec["tools"]]
+        others = ", ".join(f"{n}({s['title']})" for n, s in SPOKES.items() if n != name)
+        agent = create_agent(model=llm, tools=mine, system_prompt=SPOKE_PROMPT.format(name=name, title=spec["title"], others=others, duty=spec["duty"]))
+        r = await agent.ainvoke({"messages": [{"role": "user", "content": task}]}, {"recursion_limit": SPOKE_STEPS})
+        calls = [(c["name"], c["args"]) for m in r["messages"] for c in (getattr(m, "tool_calls", None) or [])]
+        return text_of(r["messages"][-1]), calls
+
+    final, envs = await run(question, thread, run_spoke, llm)
+    calls = [(c["tool"], c["args"]) for e in envs for c in e["evidence"]]
+    who = [SPOKES[e["from"]]["title"] + ("(응답 없음)" if e["marker"] == "TIMEOUT" else "") for e in envs]
+    return final, calls, who, envs[0]["incident_id"] if envs else ""
+
+
+def main():
+    p = argparse.ArgumentParser(description="운영 팀 (총괄 + 담당)")
+    p.add_argument("question", nargs="?")
+    p.add_argument("--thread", default=None)
+    p.add_argument("--model", default=os.environ.get("DEFAULT_MODEL", "claude"))
+    p.add_argument("--show", metavar="INCIDENT", help="사건 하나의 봉투 보기")
+    a = p.parse_args()
+    if a.show:
+        return show(a.show)
+    if not a.question:
+        return p.print_help()
+    final, calls, who, inc = asyncio.run(handle(a.question, a.thread or f"once-{uuid.uuid4().hex[:8]}", a.model))
+    print(f"[사건 {inc}] 담당: {' → '.join(who)}")
+    for n, args in calls:
+        print(f"  (도구) {n} {args}")
+    print(final)
+
+
+if __name__ == "__main__":
+    main()
