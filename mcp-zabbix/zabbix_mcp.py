@@ -258,11 +258,12 @@ def get_web_summary(minutes: int = 60) -> str:
 
 @mcp.tool()
 def get_service_checks() -> str:
-    """내 웹 서비스(Mova, Arda, 홈 AI, News, 쿠모니지)와 앱 백엔드가 도는 WSL 노트북의 지금 상태를 본다.
+    """내 웹 서비스(Mova, 홈 AI, News, 쿠모니지)와 앱 백엔드가 도는 WSL 노트북의 지금 상태를 본다.
     Zabbix 가 1분마다 바깥에서 접속해 본 결과(응답 코드, 응답 시간, 실패 여부)와 WSL ping, 지금 열린 경보를 보여 준다.
     "Mova 괜찮아?", "내 서비스들 다 살아 있어?" 같은 질문에 먼저 쓴다.
     화면(Vercel)은 PC 와 무관하고, 백엔드는 WSL 이 켜져 있어야 동작한다. WSL 꺼짐은 자주 있는 정상 상황이다."""
-    hosts = [h for h in _api("host.get", {"output": ["hostid", "host", "name"], "selectHostGroups": ["name"]})
+    # Zabbix 에서 꺼 둔(감시 중지) 서비스는 빼고 본다
+    hosts = [h for h in _api("host.get", {"output": ["hostid", "host", "name"], "selectHostGroups": ["name"], "filter": {"status": 0}})
              if any(g["name"] == "웹 서비스" for g in h.get("hostgroups", []))]
     if not hosts:
         return "감시 중인 웹 서비스가 없습니다."
