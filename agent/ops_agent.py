@@ -90,7 +90,13 @@ def main():
     if a.check:
         asyncio.run(check())
     elif a.question:
-        asyncio.run(ask(a.question, a.thread))
+        try:
+            asyncio.run(ask(a.question, a.thread))
+        except Exception as e:  # 모델 서버가 꺼져 있을 때가 가장 흔하다(강의 Runpod 은 강의 시간에만 켜짐)
+            name = type(e).__name__
+            if "NotFound" in name or "Connection" in name or "Timeout" in name:
+                raise SystemExit(f"모델 서버에 연결하지 못했습니다({name}). 강의 모델은 강의 시간에만 켜집니다. zabbix/agent.env 의 LLM_BASE_URL 을 확인하세요.")
+            raise
     else:
         p.print_help()
 

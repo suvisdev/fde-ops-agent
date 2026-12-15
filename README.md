@@ -13,6 +13,7 @@ FDE 강의 4강 숙제용 프로젝트. 발급받은 실습 서버(Tencent Light
 site/                          상태 페이지 (서버의 Caddy가 직접 보여 줌)
 zabbix/docker-compose.yml      Zabbix 7.0 (postgres·server·agent2·web) + MCP. 웹 127.0.0.1:8081, MCP 127.0.0.1:8090
 mcp-zabbix/                    Zabbix 읽기 전용 MCP 서버 (도구 3개) + smoke_test.py
+agent/                         서버 진단 에이전트 (LangChain + MCP 도구 + SQLite 메모리). 서버에서 ./ask.sh "질문"
 docs/                          계획, 설계 문서
 ```
 
