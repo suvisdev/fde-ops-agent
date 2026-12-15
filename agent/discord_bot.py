@@ -4,6 +4,8 @@
 - Zabbix 경보(웹훅 메시지, 제목이 "Problem:")가 채널에 올라오면 스스로 스레드를 열고 AI 분석을 단다. 해결 알림(Resolved)에는 답하지 않는다.
 - 주인(DISCORD_OWNER_ID) 한 사람의 메시지에만 답한다. 다른 사람, 다른 채널은 무시한다. 주인이 보낸 DM 에도 답한다.
 - 에이전트는 읽기 전용 도구만 쓴다. 디스코드로 무엇을 시켜도 서버를 바꿀 수 없다.
+- 예외 하나: 쿠모니지 게임 서버 재시작(kumoniji_restart.py). AI 가 아니라 봇 코드가 버튼을 띄우고, 주인이 눌러야만 한다.
+  쿠모니지 백엔드 경보가 오면 분석 뒤에 버튼을 띄우고, 주인이 "쿠모니지 재시작"이라고 써도 띄운다.
 - 비용 보호: 10분에 질문 10번, 1시간에 경보 분석 6번까지. 한 번에 하나씩만 처리한다.
 
 환경 변수(서버 zabbix/bot.env, git 에 안 올라감):
@@ -18,6 +20,7 @@ from collections import deque
 
 import discord
 
+import kumoniji_restart
 from ops_agent import answer
 
 TOKEN = os.environ.get("DISCORD_BOT_TOKEN", "")
@@ -109,6 +112,8 @@ async def on_message(msg: discord.Message):
         alert = f"{title}\n{msg.embeds[0].description or ''}"
         thread = await msg.create_thread(name=f"AI 분석: {title[8:60].strip()}", auto_archive_duration=1440)
         await reply(thread, ALERT_PROMPT.format(alert=alert[:1500]), f"discord-{thread.id}")
+        if "쿠모니지 백엔드" in title:
+            await kumoniji_restart.offer(thread, OWNER, "경보: " + title[8:80].strip())
         return
 
     # 2) 사람의 질문: 주인만
@@ -125,6 +130,9 @@ async def on_message(msg: discord.Message):
         question = question.replace(f"<@&{r.id}>", "")
     question = question.strip()
     if not question:
+        return
+    if question.replace(" ", "") in ("쿠모니지재시작", "쿠모니지재시작해줘"):  # AI 를 거치지 않고 버튼만 띄운다
+        await kumoniji_restart.offer(ch, OWNER, "직접 요청")
         return
     if not allowed(asked, 10, 600):
         await msg.reply("10분에 10번까지만 물어볼 수 있게 해 두었습니다. 잠시 뒤 다시 물어봐 주세요.")

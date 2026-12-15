@@ -135,6 +135,7 @@ services:
       MCP_URL: http://mcp:8000/mcp
     volumes:
       - agentdata:/data
+      - ./keys:/keys:ro   # 쿠모니지 재시작 전용 열쇠 (setup_kumoniji_restart.sh, git 무시)
     depends_on:
       - mcp
     logging: *syslog-logging
