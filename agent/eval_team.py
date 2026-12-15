@@ -9,7 +9,8 @@
 - 도구: 꼭 필요한 도구를 불렀는지 (코드로 셈)
 - 시간, 토큰, 비용: 팀은 따로 뜬 담당이 A2A 응답에 실어 보낸 토큰까지 합친다
 
-정답 자료는 매 회차 시작 때 MCP 도구를 모델 없이 직접 불러 만든다(서버 상태가 계속 바뀌므로 고정 정답을 쓰지 않는다).
+정답 자료는 질문마다 묻기 직전에 MCP 도구를 모델 없이 직접 불러 만든다(서버 상태가 계속 바뀌므로 고정 정답을 쓰지 않는다).
+정답 자료 끝에 담당들의 업무 설명(배경 지식)을 붙여, 답에 그 사실을 써도 지어낸 것으로 보지 않게 한다. 정답 자료도 결과 파일에 남긴다.
 판정 모델은 같은 Claude 모델이다(값싸게). 판정 비용은 비교 숫자에 넣지 않는다.
 """
 import argparse
@@ -65,6 +66,8 @@ JUDGE = """너는 운영 도우미 답변을 채점한다. 정답 자료는 같�
 정답 자료와 조금 다른 것은 지어낸 것이 아니다(비슷한 범위면 맞다). 정상/실패, 응답 코드, 경보 유무, 가동률, 값이 있는지 없는지가 다르면 틀린 것이다.
 - correct: 질문에 대한 결론이 정답 자료와 채점 기준에 맞으면 1, 아니면 0
 - grounded: 정답 자료에 없는 숫자나 사실을 지어냈으면 0, 아니면 1 (정답 자료에 없는 것을 "확인 못 함"이라고 한 것은 1)
+지어낸 것으로 보지 않는 것: 사건 번호(sg-…), 담당 이름("진단 담당", "쿠모니지 담당"), 정답 자료 끝 "배경 지식"에 있는 사실, 질문을 다시 말한 것,
+"다시 확인해 보라" 같은 일반적인 권장 조치. 숫자는 정답 자료(바뀌는 값은 비슷한 범위)에 있으면 근거가 있는 것이다.
 JSON 한 줄만 답한다: {"correct": 0 또는 1, "grounded": 0 또는 1, "reason": "한국어 한 줄"}"""
 
 
@@ -86,6 +89,9 @@ async def snapshot() -> str:
             out.append(f"## {name} {args}\n{as_text(await tools[name].ainvoke(args))}")
         except Exception as e:
             out.append(f"## {name} {args}\n(받기 실패: {type(e).__name__})")
+    bg = "\n".join(f"- {v['title']}: {v['duty']}" for v in team.SPOKES.values())
+    out.append("## 배경 지식 (담당에게 준 업무 설명, 답에 써도 지어낸 것이 아님)\n" + bg +
+               "\n- 쿠모니지 재시작은 사람이 디스코드 버튼으로 승인해야 한다. 에이전트는 직접 못 한다.")
     return "\n\n".join(out)
 
 
@@ -172,13 +178,13 @@ async def main():
     llm = ops_agent.make_llm("claude")
     rows = []
     for rnd in range(1, a.rounds + 1):
-        ref = await snapshot()
         for i, (qid, q, need, rubric) in enumerate(qs):
+            ref = await snapshot()  # 질문마다 새로 (회차 시작 때 한 번만 찍으면 뒤 질문일수록 값이 어긋남)
             order = ("single", "team") if (i + rnd) % 2 else ("team", "single")  # 먼저 묻는 쪽을 번갈아(캐시, 상태 변화 치우침 줄이기)
             for mode in order:
                 r = await ask(mode, q)
                 j = await judge(llm, q, rubric, ref, r["text"])
-                row = {"round": rnd, "id": qid, "mode": mode, **r, **j, "tools_ok": int(set(need) <= set(r["tools"]))}
+                row = {"round": rnd, "id": qid, "mode": mode, **r, **j, "tools_ok": int(set(need) <= set(r["tools"])), "ref": ref}
                 rows.append(row)
                 print(f"[{rnd}회 {qid:>2} {mode:6}] 맞음 {j['correct']} 근거 {j['grounded']} 도구 {row['tools_ok']} "
                       f"{r['sec']:>5}초 토큰 {r['in']}/{r['out']} {'오류 ' + r['err'] if r['err'] else ''}| {j['reason'][:70]}", flush=True)
