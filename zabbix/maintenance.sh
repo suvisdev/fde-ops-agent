@@ -42,8 +42,8 @@ if a[0] == "end":
 if len(a) < 2 or not a[0].isdigit():
     sys.exit("사용법: maintenance.sh <분> <대상|all> [\"이유\"]   또는 list, end")
 minutes, target, why = int(a[0]), a[1], (a[2] if len(a) > 2 else "점검")
-if not 1 <= minutes <= 720:
-    sys.exit("1~720분(12시간)까지만 걸 수 있습니다.")
+if not 5 <= minutes <= 720:
+    sys.exit("5~720분(12시간)까지만 걸 수 있습니다 (Zabbix 최소 5분).")
 now = int(time.time()) // 60 * 60
 p = {"name": f"{PREFIX}{why} ({target}, {fmt(now)}부터 {minutes}분)", "active_since": now, "active_till": now + minutes * 60 + 60,
      "maintenance_type": 0, "timeperiods": [{"timeperiod_type": 0, "start_date": now, "period": minutes * 60}]}
