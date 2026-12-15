@@ -9,12 +9,13 @@
 - 폭주 방지: 한 질문당 그래프 단계 수 상한(recursion_limit), 도구는 읽기 전용뿐.
 
 사용:
-  python ops_agent.py "서버 괜찮아?"                  # 질문 (기본 thread: default)
+  python ops_agent.py "서버 괜찮아?"                  # 질문 (thread 를 안 주면 매번 새 대화: 늘 지금 상태를 새로 봄)
   python ops_agent.py --thread incident-1 "로그인 실패 있었어?"
   python ops_agent.py --model qwen "서버 괜찮아?"       # 강의 모델로
   python ops_agent.py --check                          # 모델 없이 MCP 도구 연결만 확인
 """
 import argparse
+import uuid
 import asyncio
 import os
 
@@ -42,7 +43,8 @@ SYSTEM_PROMPT = """너는 실습 서버(Ubuntu, Zabbix 로 감시 중)와 내 �
 2. 근거: 도구에서 받은 숫자와 시각
 3. 권장 조치: 사람이 할 일. 재시작, 설정 변경 같은 쓰기 작업은 직접 하지 말고 제안만 한다.
 
-다시 한 번: 도구 결과에 없는 내용은 지어내지 말고 "확인 못 함"이라고 말한다. 같은 도구를 같은 인자로 반복 호출하지 않는다."""
+다시 한 번: 도구 결과에 없는 내용은 지어내지 말고 "확인 못 함"이라고 말한다. 한 질문을 처리하는 동안 같은 도구를 같은 인자로 반복 호출하지 않는다.
+앞 대화에서 받은 도구 결과는 그때의 값이다. 새 질문이 지금 상태를 묻으면 도구를 다시 불러 최신 값을 보고, 측정 시각을 함께 말한다."""
 
 
 async def load_tools():
@@ -109,7 +111,9 @@ async def ask(question: str, thread: str, choice: str):
         agent = create_agent(model=make_llm(choice), tools=tools, system_prompt=SYSTEM_PROMPT, checkpointer=memory)
         config = {"configurable": {"thread_id": f"{choice}:{thread}"}, "recursion_limit": MAX_STEPS}
         result = await agent.ainvoke({"messages": [{"role": "user", "content": question}]}, config)
-    for m in result["messages"]:
+    msgs = result["messages"]
+    start = max(i for i, m in enumerate(msgs) if getattr(m, "type", "") == "human")  # 이번 질문부터만
+    for m in msgs[start:]:
         for call in getattr(m, "tool_calls", None) or []:
             print(f"  (도구 호출) {call['name']} {call['args']}")
     print(text_of(result["messages"][-1]))
@@ -118,7 +122,7 @@ async def ask(question: str, thread: str, choice: str):
 def main():
     p = argparse.ArgumentParser(description="서버 진단 에이전트")
     p.add_argument("question", nargs="?", help="질문")
-    p.add_argument("--thread", default="default", help="대화 묶음 이름. 같은 이름이면 앞 대화를 기억")
+    p.add_argument("--thread", default=None, help="대화 묶음 이름. 같은 이름이면 앞 대화를 기억. 안 주면 매번 새 대화")
     p.add_argument("--model", choices=MODELS, default=os.environ.get("DEFAULT_MODEL", "claude"), help="쓸 모델 (기본: agent.env 의 DEFAULT_MODEL, 없으면 claude)")
     p.add_argument("--check", action="store_true", help="모델 없이 MCP 도구 연결만 확인")
     a = p.parse_args()
@@ -127,7 +131,8 @@ def main():
     elif a.question:
         try:
             print(f"[모델: {a.model}]")
-            asyncio.run(ask(a.question, a.thread, a.model))
+            thread = a.thread or f"once-{uuid.uuid4().hex[:8]}"  # 이어 묻지 않으면 옛 결과가 섞이지 않게 새 대화
+            asyncio.run(ask(a.question, thread, a.model))
         except Exception as e:  # 모델 서버가 꺼져 있을 때가 가장 흔하다(강의 Runpod 은 강의 시간에만 켜짐)
             name = type(e).__name__
             if "Authentication" in name or "PermissionDenied" in name:
