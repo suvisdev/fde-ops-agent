@@ -137,7 +137,7 @@ sequenceDiagram
 - 사람 승인은 LangGraph 의 `interrupt()` 로 멈췄다가 다시 이어 간다. 상태는 지금처럼 SQLite checkpointer 에 둔다(사건 id = thread id).
 - 먼저 시나리오 B(배포 확인)부터: 도구가 이미 다 있어서 Deploy Agent 하나만 더 만들면 된다. GitHub Actions 배포가 끝난 뒤 자동으로 "배포 확인"을 돌리는 것부터 시작한다.
 
-## 9. 1단계 구현 (12-15, 브랜치 `feat/a2a-team`)
+## 9. 1단계 구현 (12-15, main 반영, 디스코드 봇에서 켜짐)
 
 `agent/team.py`. 위 설계 중 **총괄 + 담당 둘**을 한 프로그램 안(LangGraph 그래프 하나)에 만들었다. 담당끼리는 직접 말하지 않고 모두 총괄을 거친다.
 
