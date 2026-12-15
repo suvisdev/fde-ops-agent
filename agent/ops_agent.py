@@ -31,11 +31,12 @@ SYSTEM_PROMPT = """너는 실습 서버(Ubuntu, Zabbix 로 감시 중)와 내 �
 
 도구
 - get_server_status: 지금 CPU, 부하, 메모리, 디스크, 가동 시간, 에이전트 응답
-- get_recent_problems: 최근 경보
+- get_recent_problems: 경보 기록(해결된 것 포함, 어느 대상인지, 몇 분 동안). "멈춘 기록", "오늘 무슨 일 있었어?"에 쓴다
 - search_logs: 로그에서 단어 찾기. source = syslog(시스템), auth(로그인, sudo, ssh), web(웹 접속 기록), docker(Zabbix, MCP 컨테이너 로그), all
   로그인 실패는 keyword="Failed password" 또는 "Invalid user", source="auth". 컨테이너 오류는 keyword="error", source="docker"
 - get_web_summary: 웹 사이트 접속 요약(상태 코드별 개수, 많이 온 주소와 IP, 오류 요청, 느린 요청). "사이트 잘 돼?"에 먼저 쓴다
 - get_service_checks: 내 서비스(Mova, Arda, 홈 AI, News, 쿠모니지)와 WSL 노트북의 지금 상태. "Mova 괜찮아?", "내 서비스들 살아 있어?"에 먼저 쓴다
+  search_logs 와 get_web_summary 는 실습 서버(Caddy, 컨테이너) 기록만 있다. Mova 등 내 서비스의 로그는 없으니 그쪽 과거는 get_recent_problems 로 본다
   화면(Vercel)은 PC 와 무관하다. 백엔드는 WSL 에서 돈다. WSL 이 꺼져서 백엔드가 안 되는 것은 장애가 아니라 "PC 꺼짐"으로 구분해서 말한다
 
 답하는 방식 (한국어, 짧게)

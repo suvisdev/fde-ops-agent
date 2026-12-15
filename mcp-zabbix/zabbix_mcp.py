@@ -25,7 +25,7 @@ DEFAULT_HOST = os.environ.get("ZABBIX_DEFAULT_HOST", "Zabbix server")
 KST = dt.timezone(dt.timedelta(hours=9))
 
 # 이 서버가 부를 수 있는 Zabbix 메서드. 전부 읽기(.get)다. 쓰기(create, update, delete)는 넣지 않는다.
-ALLOWED_METHODS = {"host.get", "item.get", "history.get", "problem.get"}
+ALLOWED_METHODS = {"host.get", "item.get", "history.get", "problem.get", "event.get"}
 
 LOG_ITEMS = {
     "syslog": "log[/var/log/syslog,,,,skip]",
@@ -156,25 +156,36 @@ def get_server_status(host: str = DEFAULT_HOST) -> str:
 
 @mcp.tool()
 def get_recent_problems(hours: int = 24, limit: int = 20) -> str:
-    """최근 hours 시간 동안 Zabbix 가 잡은 문제(경보)를 최신순으로 본다. 아직 열린 문제와 최근에 풀린 문제를 함께 보여 준다.
-    "요즘 무슨 문제 있었어?", "장애 경보 떴어?" 같은 질문에 쓴다. hours 는 1~168, limit 는 1~50."""
+    """최근 hours 시간 동안 Zabbix 가 잡은 문제(경보) 기록을 최신순으로 본다. 아직 열린 문제와 이미 해결된 문제를 모두 보여 주고,
+    해결된 것은 언제 풀렸는지와 몇 분 동안 이어졌는지도 준다. 어느 대상(호스트)의 문제인지 함께 나온다.
+    "요즘 무슨 문제 있었어?", "Mova 멈춘 기록 있어?", "장애 경보 떴어?" 같은 질문에 쓴다. hours 는 1~168, limit 는 1~50."""
     hours = max(1, min(int(hours), 168))
     limit = max(1, min(int(limit), 50))
     since = int(dt.datetime.now().timestamp()) - hours * 3600
-    problems = _api("problem.get", {
-        "output": ["name", "severity", "clock", "r_clock"],
+    events = _api("event.get", {
+        "output": ["eventid", "name", "severity", "clock", "r_eventid"],
+        "source": 0, "object": 0, "value": 1,  # 트리거가 만든 "문제 발생" 기록
         "time_from": since,
-        "recent": True,
-        "sortfield": ["eventid"],
+        "selectHosts": ["name"],
+        "sortfield": ["clock", "eventid"],
         "sortorder": "DESC",
         "limit": limit,
     })
-    if not problems:
+    if not events:
         return f"최근 {hours}시간 동안 잡힌 문제가 없습니다."
-    lines = [f"최근 {hours}시간 문제 {len(problems)}건 (최신순)"]
-    for p in problems:
-        state = "열림" if p["r_clock"] == "0" else f"해결 {_when(p['r_clock'])}"
-        lines.append(f"- [{SEVERITY[int(p['severity'])]}] {p['name']} — 발생 {_when(p['clock'])}, {state}")
+    rids = [e["r_eventid"] for e in events if e["r_eventid"] != "0"]
+    solved = {r["eventid"]: int(r["clock"]) for r in _api("event.get", {"output": ["eventid", "clock"], "eventids": rids})} if rids else {}
+    lines = [f"최근 {hours}시간 문제 기록 {len(events)}건 (최신순, 해결된 것 포함)"]
+    for e in events:
+        host = ", ".join(h["name"] for h in e.get("hosts", [])) or "?"
+        end = solved.get(e["r_eventid"])
+        if end:
+            mins = max(0, end - int(e["clock"])) / 60
+            state = f"해결 {_when(end)} ({mins:.0f}분 동안)" if mins >= 1 else f"해결 {_when(end)} (1분 안)"
+        else:
+            state = "아직 열림"
+        lines.append(f"- [{SEVERITY[int(e['severity'])]}] [{host}] {e['name']} — 발생 {_when(e['clock'])}, {state}")
+    lines.append("참고: 경보는 3번 연속 실패 같은 조건이 맞아야 켜지므로, 실제 중단은 경보 발생 몇 분 전에 시작됐을 수 있다.")
     return "\n".join(lines)
 
 
