@@ -44,6 +44,10 @@ services:
       <<: *db-env
       ZBX_CACHESIZE: 32M
       ZBX_STARTPOLLERS: "3"
+    # 쿠모니지 VM 측정기(액티브)가 값을 보내 오는 입구. 127.0.0.1 에만 열고, tailscale serve 로 Tailscale 안에서만 받는다.
+    # 측정기(zabbix-agent)가 이 컨테이너의 네트워크를 같이 쓰므로 포트는 여기에 둔다.
+    ports:
+      - "127.0.0.1:10051:10051"
     logging: *syslog-logging
     depends_on:
       postgres:

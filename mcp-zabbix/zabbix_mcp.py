@@ -27,7 +27,7 @@ DEFAULT_HOST = os.environ.get("ZABBIX_DEFAULT_HOST", "Zabbix server")
 KST = dt.timezone(dt.timedelta(hours=9))
 
 # 이 서버가 부를 수 있는 Zabbix 메서드. 전부 읽기(.get)다. 쓰기(create, update, delete)는 넣지 않는다.
-ALLOWED_METHODS = {"host.get", "item.get", "history.get", "problem.get", "event.get"}
+ALLOWED_METHODS = {"host.get", "item.get", "history.get", "problem.get", "event.get", "sla.get", "sla.getsli"}
 
 LOG_ITEMS = {
     "syslog": "log[/var/log/syslog,,,,skip]",
@@ -48,6 +48,7 @@ STATUS_KEYS = {
     "vm.memory.size[available]": "남은 메모리",
     "vm.memory.size[total]": "전체 메모리",
     "vfs.fs.dependent.size[/var/log,pused]": "디스크 사용률(/)",
+    "vfs.fs.dependent.size[/,pused]": "디스크 사용률(/)",  # 컨테이너가 아닌 일반 서버(쿠모니지 VM)
     "system.uptime": "가동 시간",
 }
 
@@ -137,7 +138,7 @@ def _pretty(source: str, value: str) -> str:
 @mcp.tool()
 def get_server_status(host: str = DEFAULT_HOST) -> str:
     """서버의 지금 상태를 한눈에 본다: CPU 사용률, 부하(1/5/15분), 메모리, 디스크 사용률, 가동 시간, 에이전트 응답.
-    "서버 괜찮아?", "느린데 왜 그래?" 같은 질문에 가장 먼저 쓴다. host 는 Zabbix 호스트 이름(기본 "Zabbix server")."""
+    "서버 괜찮아?", "느린데 왜 그래?" 같은 질문에 가장 먼저 쓴다. host 는 Zabbix 호스트 이름(기본 "Zabbix server", 쿠모니지 VM 은 "kumoniji-vm")."""
     items = _api("item.get", {
         "output": ["key_", "lastvalue", "units", "lastclock"],
         "host": host,
@@ -260,7 +261,7 @@ def get_web_summary(minutes: int = 60) -> str:
 def get_service_checks() -> str:
     """내 웹 서비스(Mova, 홈 AI, News, 쿠모니지)와 앱 백엔드가 도는 WSL 노트북의 지금 상태를 본다.
     Zabbix 가 1분마다 바깥에서 접속해 본 결과(응답 코드, 응답 시간, 실패 여부)와 WSL ping, 지금 열린 경보를 보여 준다.
-    "Mova 괜찮아?", "내 서비스들 다 살아 있어?" 같은 질문에 먼저 쓴다.
+    "Mova 괜찮아?", "내 서비스들 다 살아 있어?", "쿠모니지 이번 달 가동률?" 같은 질문에 먼저 쓴다. 쿠모니지 한 달 가동률(SLA)도 함께 준다.
     화면(Vercel)은 PC 와 무관하고, 백엔드는 WSL 이 켜져 있어야 동작한다. WSL 꺼짐은 자주 있는 정상 상황이다."""
     # Zabbix 에서 꺼 둔(감시 중지) 서비스는 빼고 본다
     hosts = [h for h in _api("host.get", {"output": ["hostid", "host", "name"], "selectHostGroups": ["name"], "filter": {"status": 0}})
@@ -292,6 +293,16 @@ def get_service_checks() -> str:
             ok = "정상" if fail.get("lastvalue") == "0" else "실패"
             t = f", {float(sec):.2f}초" if sec else ""
             lines.append(f"- {name}: {ok} (코드 {code}{t}, {when})")
+    # 서비스 가동률(SLA): 이번 기간(한 달) 동안 실제로 살아 있던 비율과 목표
+    for sla in _api("sla.get", {"output": ["slaid", "name", "slo"]}):
+        try:
+            r = _api("sla.getsli", {"slaid": sla["slaid"], "periods": 1})
+            v = r["sli"][0][0]
+            p0 = r["periods"][0]
+            down = int(v.get("downtime", 0))
+            lines.append(f"가동률 [{sla['name']}] 이번 달({_when(p0['period_from'])}부터): {float(v['sli']):.3f}% (목표 {sla['slo']}%), 멈춘 시간 {down // 60}분 {down % 60}초")
+        except Exception as e:  # 가동률 계산이 안 돼도 점검 결과는 보여 준다
+            lines.append(f"가동률 [{sla['name']}]: 계산 못 함 ({type(e).__name__})")
     if opened:
         lines.append("지금 열린 경보:")
         lines += [f"- [{SEVERITY[int(p['severity'])]}] {p['name']} (발생 {_when(p['clock'])})" for p in opened]
