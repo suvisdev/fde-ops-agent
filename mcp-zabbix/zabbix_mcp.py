@@ -195,6 +195,10 @@ def get_server_status(host: str = DEFAULT_HOST) -> str:
     })
     if not items:
         return f"호스트 '{host}' 의 항목을 찾지 못했습니다."
+    off = _api("host.get", {"output": ["status"], "filter": {"host": host, "status": 1}})
+    if off:  # 감시를 꺼 둔 호스트(측정기 설치 전 등): 값이 없는 것은 고장이 아니다
+        return (f"[{host}] Zabbix 에서 감시를 꺼 둔 대상이다(측정기 설치 전이거나 일부러 멈춤). 그래서 지금 값이 없다.\n"
+                "이것은 장애나 연결 끊김의 근거가 아니다. 이 대상의 CPU, 메모리, 디스크는 확인할 수 없다고 답한다.")
     by_key = {i["key_"]: i for i in items}
     usual = _usual([i for i in items if i["key_"] in USUAL_KEYS and i["lastclock"] != "0"])
     has = {label for key, label in STATUS_KEYS.items() if by_key.get(key) and by_key[key]["lastclock"] != "0"}

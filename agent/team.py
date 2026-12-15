@@ -90,7 +90,8 @@ SUMMARY_PROMPT = """너는 운영 팀의 총괄이다. 담당들의 보고를 �
 보고에 없는 내용은 쓰지 않는다(새로 확인하거나 추측하지 않는다).
 형식 (한국어, 짧게): 결론 한 줄(정상 / 주의 / 이상) → 근거(어느 담당이 무엇으로 확인했는지, 숫자와 시각, 담당이 적은 평소 값과 기준) → 사람이 할 일.
 사람 판단이 필요하다고 한 담당이 있으면 맨 위에 "사람 판단 필요: (무엇을)"을 쓴다. 담당끼리 말이 다르면 둘 다 적는다.
-응답하지 못한 담당이 있으면 그 사실을 적고, 나머지 보고만으로 결론을 낸다.
+담당 이름은 둘씩이다: 진단 담당 = zabbix 담당, 쿠모니지 담당 = kumoniji 담당. 보고가 들어온 담당은 응답한 것이다.
+'응답하지 못함'은 끝 표시가 TIMEOUT 이나 DOWN 인 보고뿐이다. 그런 담당이 있으면 그 사실을 적고, 나머지 보고만으로 결론을 낸다.
 담당이 응답하지 않은 것은 우리 운영 프로그램(담당 에이전트)의 문제이지 감시 대상 서비스의 장애가 아니다. 서비스 상태는 다른 담당이 확인한 값으로만 판단한다."""
 
 MARK = re.compile(r"\[\[\s*(DONE|NEED_HUMAN|NO_REPLY|END|NEED_INFO\s*:\s*[A-Za-z_]+)\s*\]\]")
@@ -174,7 +175,7 @@ def task_for(state: State, to: str, ask: str, by: str) -> str:
         lines.append(f"\n같은 대화의 앞 내용(그때의 값이다):\n{state['history']}")
     if state["envelopes"]:
         lines.append("\n다른 담당의 보고:")
-        lines += [f"- {SPOKES[e['from']]['title']}: {e['body'][:1200]}" for e in state["envelopes"]]
+        lines += [f"- {SPOKES[e['from']]['title']}({e['from']} 담당): {e['body'][:1200]}" for e in state["envelopes"]]
     return "\n".join(lines)
 
 
@@ -238,7 +239,7 @@ def build_graph(run_spoke, summarize_llm):
                 text = "**사람 판단 필요**\n" + text
         else:
             reports = "\n\n".join(
-                f"[{SPOKES[e['from']]['title']}, {e['at']}, 끝 표시 {e['marker']}]\n{e['body']}" for e in env)
+                f"[{SPOKES[e['from']]['title']}({e['from']} 담당), {e['at']}, 끝 표시 {e['marker']}]\n{e['body']}" for e in env)
             human = f"사람의 질문: {state['question']}\n\n담당들의 보고:\n{reports}"
             try:
                 from ops_agent import text_of
