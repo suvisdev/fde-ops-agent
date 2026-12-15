@@ -18,6 +18,7 @@ import logging
 import os
 import re
 import subprocess
+import time
 from collections import Counter
 
 import httpx
@@ -53,6 +54,51 @@ STATUS_KEYS = {
     "vfs.fs.dependent.size[/,pused]": "디스크 사용률(/)",  # 컨테이너가 아닌 일반 서버(쿠모니지 VM)
     "system.uptime": "가동 시간",
 }
+
+# 경보 기준: Zabbix 에 걸어 둔 규칙과 같은 말로 (AI 가 "이 값이 나쁜가"를 기준에 비교해 판단하게)
+LIMITS = {
+    "system.cpu.util": "경보: 5분 내내 90% 넘음",
+    "vm.memory.util": "경보: 5분 내내 90% 넘음",
+    "vm.memory.size[available]": "경보: 20MB 아래",
+    "system.cpu.load[all,avg1]": "경보: CPU 개수의 1.5배 넘게 5분",
+    "vfs.fs.dependent.size[/var/log,pused]": "경고 80%, 심각 90%",
+    "vfs.fs.dependent.size[/,pused]": "경고 80%, 심각 90%",
+    "system.uptime": "10분 미만이면 방금 재시작된 것",
+}
+USUAL_KEYS = {"system.cpu.util", "vm.memory.util", "system.cpu.load[all,avg1]",
+              "vfs.fs.dependent.size[/var/log,pused]", "vfs.fs.dependent.size[/,pused]"}
+_usual_cache: dict = {}
+
+
+def _usual(items: list, hours: int = 24, ttl: int = 600) -> dict:
+    """항목들의 최근 hours 시간 값을 모아 평소 값을 낸다: {itemid: (값 개수, 평균, 중앙, 상위5%, 최고, 0 넘은 개수)}.
+    같은 항목은 ttl 초 동안 다시 계산하지 않는다(질문마다 수천 줄을 읽지 않게)."""
+    now = time.time()
+    out, need = {}, {}
+    for i in items:
+        hit = _usual_cache.get(i["itemid"])
+        if hit and now - hit[0] < ttl:
+            out[i["itemid"]] = hit[1]
+        else:
+            need.setdefault(int(i["value_type"]), []).append(i["itemid"])
+    for vtype, ids in need.items():
+        vals: dict = {x: [] for x in ids}
+        for row in _api("history.get", {"history": vtype, "itemids": ids, "time_from": int(now) - hours * 3600,
+                                        "output": ["itemid", "value"], "limit": 20000 * len(ids)}):
+            try:
+                vals[row["itemid"]].append(float(row["value"]))
+            except ValueError:
+                pass
+        for x, v in vals.items():
+            if not v:
+                st = None
+            else:
+                v.sort()
+                st = (len(v), sum(v) / len(v), v[len(v) // 2], v[min(len(v) - 1, int(len(v) * 0.95))], v[-1], sum(1 for a in v if a > 0))
+            _usual_cache[x] = (now, st)
+            out[x] = st
+    return out
+
 
 mcp = FastMCP("zabbix-readonly", host="0.0.0.0", port=8000)
 logging.getLogger("httpx").setLevel(logging.WARNING)  # 요청마다 찍히는 로그 끄기
@@ -140,15 +186,17 @@ def _pretty(source: str, value: str) -> str:
 @mcp.tool()
 def get_server_status(host: str = DEFAULT_HOST) -> str:
     """서버의 지금 상태를 한눈에 본다: CPU 사용률, 부하(1/5/15분), 메모리, 디스크 사용률, 가동 시간, 에이전트 응답.
+    값마다 경보 기준과 평소(최근 24시간 평균, 최고)를 같이 주니, 지금 값이 나쁜지는 그 둘에 비교해 판단한다.
     "서버 괜찮아?", "느린데 왜 그래?" 같은 질문에 가장 먼저 쓴다. host 는 Zabbix 호스트 이름(기본 "Zabbix server", 쿠모니지 VM 은 "kumoniji-vm")."""
     items = _api("item.get", {
-        "output": ["key_", "lastvalue", "units", "lastclock"],
+        "output": ["itemid", "key_", "lastvalue", "units", "lastclock", "value_type"],
         "host": host,
         "filter": {"key_": list(STATUS_KEYS)},
     })
     if not items:
         return f"호스트 '{host}' 의 항목을 찾지 못했습니다."
     by_key = {i["key_"]: i for i in items}
+    usual = _usual([i for i in items if i["key_"] in USUAL_KEYS and i["lastclock"] != "0"])
     has = {label for key, label in STATUS_KEYS.items() if by_key.get(key) and by_key[key]["lastclock"] != "0"}
     lines = [f"[{host}] 지금 상태"]
     for key, label in STATUS_KEYS.items():
@@ -158,7 +206,14 @@ def get_server_status(host: str = DEFAULT_HOST) -> str:
                 lines.append(f"- {label}: 값 없음")
                 has.add(label)
             continue
-        lines.append(f"- {label}: {_fmt(i['lastvalue'], i['units'])} (측정 {_when(i['lastclock'])})")
+        extra = []
+        st = usual.get(i["itemid"])
+        if st:
+            extra.append(f"평소(24시간) 평균 {_fmt(str(st[1]), i['units'])}, 최고 {_fmt(str(st[4]), i['units'])}")
+        if key in LIMITS:
+            extra.append(LIMITS[key])
+        tail = f" · {' · '.join(extra)}" if extra else ""
+        lines.append(f"- {label}: {_fmt(i['lastvalue'], i['units'])} (측정 {_when(i['lastclock'])}){tail}")
     return "\n".join(lines)
 
 
@@ -280,12 +335,16 @@ def get_service_checks() -> str:
     if not hosts:
         return "감시 중인 웹 서비스가 없습니다."
     ids = [h["hostid"] for h in hosts]
-    items = _api("item.get", {"output": ["hostid", "key_", "lastvalue", "lastclock"], "hostids": ids, "webitems": True})
+    items = _api("item.get", {"output": ["itemid", "hostid", "key_", "lastvalue", "lastclock", "value_type"], "hostids": ids, "webitems": True})
+    usual = _usual([it for it in items if (it["key_"].startswith("web.test.time") and it["key_"].endswith(",resp]"))
+                    or it["key_"].startswith("web.test.fail[")])
     opened = _api("problem.get", {"output": ["name", "severity", "clock"], "hostids": ids, "recent": False})
     by_host = {}
     for it in items:
         by_host.setdefault(it["hostid"], []).append(it)
-    lines = ["서비스 점검 (Zabbix 가 바깥에서 접속한 최근 결과)"]
+    lines = ["서비스 점검 (Zabbix 가 바깥에서 접속한 최근 결과)",
+             "판단 기준: 응답 시간은 각 줄의 평소 값과 비교한다. 5분 평균 3초를 넘으면 느림 경보, 연속으로 실패하면 응답 없음 경보가 울린다."
+             " 백엔드 실패와 WSL ping 응답 없음이 같이 있으면 장애가 아니라 PC 꺼짐이다."]
     for h in sorted(hosts, key=lambda x: x["name"]):
         lines.append(f"[{h['name']}]")
         its = by_host.get(h["hostid"], [])
@@ -299,11 +358,19 @@ def get_service_checks() -> str:
             v = {it["key_"]: it for it in its if f"[{name}" in it["key_"]}
             fail = v.get(f"web.test.fail[{name}]", {})
             code = next((x["lastvalue"] for k, x in v.items() if k.startswith("web.test.rspcode")), "?")
-            sec = next((x["lastvalue"] for k, x in v.items() if k.startswith("web.test.time")), "")
+            tim = next((x for k, x in v.items() if k.startswith("web.test.time") and k.endswith(",resp]")), None)
+            sec = tim["lastvalue"] if tim else ""
             when = _when(fail["lastclock"]) if fail.get("lastclock", "0") != "0" else "아직 결과 없음"
             ok = "정상" if fail.get("lastvalue") == "0" else "실패"
             t = f", {float(sec):.2f}초" if sec else ""
-            lines.append(f"- {SHOW_AS.get(name, name)}: {ok} (코드 {code}{t}, {when})")
+            usual_txt = ""
+            st_t = usual.get(tim["itemid"]) if tim else None
+            st_f = usual.get(fail.get("itemid", ""))
+            if st_t:
+                usual_txt = f" · 평소(24시간) 중앙 {st_t[2]:.2f}초, 느린 쪽 5% {st_t[3]:.2f}초"
+            if st_f:
+                usual_txt += f", 실패 {st_f[5]}번/{st_f[0]}번 점검"
+            lines.append(f"- {SHOW_AS.get(name, name)}: {ok} (코드 {code}{t}, {when}){usual_txt}")
     # 서비스 가동률(SLA): 이번 기간(한 달) 동안 실제로 살아 있던 비율과 목표
     for sla in _api("sla.get", {"output": ["slaid", "name", "slo"]}):
         try:
