@@ -352,6 +352,19 @@ def a2a_runner(urls: dict, local=None, transport=None):
     return run_spoke
 
 
+async def ask_spoke(name: str, task: str, choice: str = "claude"):
+    """담당 하나에게 바로 일을 맡긴다(총괄 그래프 없이). 수리 뒤 확인처럼 누구에게 물을지 이미 정해진 일에 쓴다."""
+    urls = spoke_urls()
+    if name in urls:
+        run_spoke = a2a_runner(urls)
+    else:
+        from ops_agent import load_tools, make_llm
+
+        run_spoke = spoke_runner(await load_tools(), make_llm(choice))
+    text, calls = await asyncio.wait_for(run_spoke(name, task), SPOKE_TIMEOUT)
+    return text, calls
+
+
 async def handle(question: str, thread: str, choice: str):
     """디스코드 봇과 CLI 가 부른다. (답 글, [(도구, 인자)], 차례대로 일한 담당 이름 목록, 사건 id)."""
     from ops_agent import load_tools, make_llm

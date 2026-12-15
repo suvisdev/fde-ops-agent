@@ -21,6 +21,7 @@ from collections import deque
 
 import discord
 
+import incidents
 import kumoniji_restart
 from ops_agent import answer
 
@@ -39,7 +40,8 @@ ALERT_PROMPT = """Zabbix 경보가 방금 디스코드로 왔다. 도구로 지�
 PC(WSL) 꺼짐과 실제 장애를 구분하고, 결론 / 근거 / 사람이 할 일 순서로 짧게 답한다.
 
 경보 내용:
-{alert}"""
+{alert}
+{past}"""
 
 lock = asyncio.Lock()
 asked = deque()     # 질문 시각 (10분 창)
@@ -75,7 +77,7 @@ def chunks(text: str, size: int = 1900):
         text = text[cut:].lstrip("\n")
 
 
-async def reply(where, question: str, thread_key: str):
+async def reply(where, question: str, thread_key: str) -> str:
     async with lock:
         async with where.typing():
             try:
@@ -92,6 +94,14 @@ async def reply(where, question: str, thread_key: str):
                 text = friendly(e)
     for part in chunks(text):
         await where.send(part)
+    return text
+
+
+def incident_list(n: int = 10) -> str:
+    rows = incidents.recent(n)
+    if not rows:
+        return "아직 사건 기록이 없습니다."
+    return f"**최근 사건 {len(rows)}건** (최신순)\n" + "\n".join(f"`{r['id']}` " + incidents.line(r) for r in rows)
 
 
 intents = discord.Intents.default()
@@ -115,16 +125,26 @@ async def on_message(msg: discord.Message):
     # 1) Zabbix 경보 (웹훅이 보낸 메시지) → 스레드를 열고 분석
     if in_channel and msg.webhook_id and msg.embeds:
         title = msg.embeds[0].title or ""
+        if title.startswith("Resolved"):  # Zabbix 가 해결로 봄: 처치 없이 풀렸으면 사건을 닫는다
+            iid = incidents.resolved_by_zabbix(title)
+            print("경보 해결:", title[:80], "사건", iid, flush=True)
+            return
         if not title.startswith("Problem:"):
             return
+        symptom = incidents.symptom_of(title)
+        iid = incidents.open_incident("alert", symptom)
         if not allowed(analysed, 6, 3600):
-            print("경보 분석 한도 넘음, 건너뜀:", title, flush=True)
+            print("경보 분석 한도 넘음, 건너뜀:", title, iid, flush=True)
             return
         alert = f"{title}\n{msg.embeds[0].description or ''}"
+        past = incidents.past_text(incidents.service_of(symptom), symptom, exclude=iid)
         thread = await msg.create_thread(name=f"AI 분석: {title[8:60].strip()}", auto_archive_duration=1440)
-        await reply(thread, ALERT_PROMPT.format(alert=alert[:1500]), f"discord-{thread.id}")
+        incidents.update(iid, thread=str(thread.id))
+        text = await reply(thread, ALERT_PROMPT.format(alert=alert[:1500], past=("\n" + past) if past else ""), f"discord-{thread.id}")
+        incidents.update(iid, diagnosis=text.split("\n\n-# ")[0][:600])
+        await thread.send(f"-# 사건 `{iid}` 기록" + (" · 지난 비슷한 사건을 진단에 넘김" if past else ""))
         if "쿠모니지 백엔드" in title:
-            await kumoniji_restart.offer(thread, OWNER, "경보: " + title[8:80].strip())
+            await kumoniji_restart.offer(thread, OWNER, "경보: " + title[8:80].strip(), iid)
         return
 
     # 2) 사람의 질문: 주인만
@@ -144,6 +164,9 @@ async def on_message(msg: discord.Message):
         return
     if question.replace(" ", "") in ("쿠모니지재시작", "쿠모니지재시작해줘"):  # AI 를 거치지 않고 버튼만 띄운다
         await kumoniji_restart.offer(ch, OWNER, "직접 요청")
+        return
+    if question.replace(" ", "") in ("사건", "사건기록", "사건목록"):  # AI 없이 기록만 보여 준다
+        await msg.reply(incident_list()[:1990])
         return
     if not allowed(asked, 10, 600):
         await msg.reply("10분에 10번까지만 물어볼 수 있게 해 두었습니다. 잠시 뒤 다시 물어봐 주세요.")

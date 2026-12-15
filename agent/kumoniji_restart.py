@@ -18,6 +18,9 @@ import urllib.request
 
 import discord
 
+import incidents
+import repair
+
 HOST = os.environ.get("KUMONIJI_SSH_HOST", "")
 USER = os.environ.get("KUMONIJI_SSH_USER", "kumoniji-restart")
 KEY = "/keys/kumoniji_restart"
@@ -61,9 +64,10 @@ async def _restart() -> str:
 
 
 class RestartView(discord.ui.View):
-    def __init__(self, owner: int):
+    def __init__(self, owner: int, iid: str):
         super().__init__(timeout=1800)  # 30분 안에 안 누르면 버튼이 사라진다
         self.owner = owner
+        self.iid = iid
 
     async def interaction_check(self, it: discord.Interaction) -> bool:
         if it.user.id != self.owner:
@@ -87,30 +91,31 @@ class RestartView(discord.ui.View):
         _last = time.monotonic()
         await self._close(it, f"{it.user.display_name} 님이 승인, 재시작 중…")
         print(f"쿠모니지 재시작 승인: {it.user} {time.strftime('%m-%d %H:%M:%S')}", flush=True)
-        result = await _restart()
-        print("쿠모니지 재시작 결과:", result, flush=True)
-        state = "?"
-        for _ in range(12):  # 최대 1분 동안 5초마다 /health 확인
-            await asyncio.sleep(5)
-            state = await health()
-            if state == "ok":
-                break
-        await it.followup.send(f"쿠모니지 게임 서버 재시작: **{result}**\n지금 /health: **{state}** ({time.strftime('%m-%d %H:%M:%S')})")
+        await it.followup.send("-# 수리 담당이 재시작하고, 진단 담당이 Zabbix 새 측정으로 다시 확인합니다 (1~3분).")
+        report, outcome = await repair.run_and_verify(self.iid, "쿠모니지 재시작", it.user.display_name,
+                                                      _restart, health, repair.ask_diagnosis)
+        print("쿠모니지 재시작 결과:", outcome, self.iid, flush=True)
+        await it.followup.send(report)
 
     @discord.ui.button(label="취소", style=discord.ButtonStyle.secondary)
     async def cancel(self, it: discord.Interaction, _):
+        incidents.update(self.iid, verify="재시작 취소함")
         await self._close(it, "취소함")
 
 
-async def offer(where, owner: int, why: str):
-    """재시작 버튼을 띄운다. 설정이 안 되어 있으면 안내만 한다."""
+async def offer(where, owner: int, why: str, iid: str = ""):
+    """재시작 버튼을 띄운다. 설정이 안 되어 있으면 안내만 한다. iid 가 없으면 사건을 새로 연다."""
     if not ready():
         await where.send("-# 쿠모니지 재시작 버튼은 아직 설정 전입니다 (서버에서 zabbix/setup_kumoniji_restart.sh).")
         return
+    iid = iid or incidents.open_incident("request", "쿠모니지 재시작 요청", "kumoniji", str(getattr(where, "id", "")))
     state = await health()
+    n, ok = incidents.stats("쿠모니지 재시작")
+    spec = repair.RUNBOOK["쿠모니지 재시작"]
     await where.send(
         f"**쿠모니지 게임 서버를 재시작할까요?** ({why})\n"
         f"- 지금 /health: **{state}**\n"
-        f"- 하는 일: VM 에서 `docker compose restart server` 한 줄. DB 와 터널은 그대로, 몇 초 걸림\n"
-        f"- 주의: 진행 중인 판은 서버 메모리에만 있어서 **사라집니다**",
-        view=RestartView(owner))
+        f"- 하는 일: {spec['does']}, 몇 초 걸림\n"
+        f"- 주의: {spec['impact']}\n"
+        f"- 지난 기록: 이 처치 {n}번 중 {ok}번 나음" + (" (첫 기록)" if not n else "") + f" · 사건 `{iid}`",
+        view=RestartView(owner, iid))
