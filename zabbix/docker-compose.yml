@@ -94,6 +94,8 @@ services:
         required: false
     environment:
       ZABBIX_URL: http://zabbix-web:8080/api_jsonrpc.php
+    volumes:
+      - ./keys:/keys:ro   # 쿠모니지 로그 보기 전용 열쇠 (setup_kumoniji_logs.sh, git 무시)
     logging: *syslog-logging
     ports:
       - "127.0.0.1:8090:8000"

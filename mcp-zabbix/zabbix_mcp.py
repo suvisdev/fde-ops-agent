@@ -14,6 +14,8 @@ import datetime as dt
 import json
 import logging
 import os
+import re
+import subprocess
 from collections import Counter
 
 import httpx
@@ -295,6 +297,48 @@ def get_service_checks() -> str:
     else:
         lines.append("지금 열린 경보: 없음")
     return "\n".join(lines)
+
+
+# ---------- 쿠모니지 게임 서버 로그 (읽기만) ----------
+# 쿠모니지 VM 에 전용 열쇠로 SSH 한다. VM 쪽에서 그 열쇠는 강제 명령(command=)으로
+# "docker compose logs --tail 300 server" 한 줄에만 묶여 있어서, 무엇을 보내도 로그 출력 말고는 못 한다.
+# 열쇠와 주소는 zabbix/keys/ (git 무시, setup_kumoniji_logs.sh 가 만듦).
+K_KEY, K_KNOWN, K_HOST = "/keys/kumoniji_logs", "/keys/known_hosts", "/keys/kumoniji_host"
+_REDACT = [
+    (re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+"), "<이메일>"),
+    (re.compile(r"(?i)(bearer\s+|token[=:]\s*|password[=:]\s*|secret[=:]\s*|authorization[=:]\s*)\S+"), r"\1<가림>"),
+    (re.compile(r"\b[A-Za-z0-9_\-]{32,}\b"), "<긴값>"),
+    (re.compile(r"\b(\d{1,3}\.\d{1,3}\.\d{1,3})\.\d{1,3}\b"), r"\1.*"),
+]
+
+
+@mcp.tool()
+def get_kumoniji_logs(lines: int = 80, keyword: str = "") -> str:
+    """쿠모니지 게임 서버(구글 클라우드 VM 의 server 컨테이너) 최근 로그를 읽기만 한다. 최근 300줄 안에서 마지막 lines 줄(10~300)을 준다.
+    keyword 를 주면 그 단어가 든 줄만(대소문자 무시) 고른다. 예: "error", "Traceback", "database".
+    쿠모니지가 느리거나 응답이 없을 때, 재시작 전에 원인을 볼 때 쓴다. 이메일, 토큰, 긴 비밀값, IP 끝자리는 가려서 준다."""
+    if not (os.path.exists(K_KEY) and os.path.exists(K_HOST)):
+        return "쿠모니지 로그 보기는 아직 설정 전입니다 (실습 서버에서 zabbix/setup_kumoniji_logs.sh)."
+    host = open(K_HOST, encoding="utf-8").read().strip()
+    lines = max(10, min(int(lines), 300))
+    try:
+        r = subprocess.run(
+            ["ssh", "-i", K_KEY, "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=yes",
+             "-o", f"UserKnownHostsFile={K_KNOWN}", "-o", "ConnectTimeout=10", f"kumoniji-logs@{host}"],
+            capture_output=True, text=True, timeout=40)
+    except subprocess.TimeoutExpired:
+        return "쿠모니지 VM 에서 로그를 받지 못했습니다 (40초 초과)."
+    if r.returncode != 0:
+        return f"쿠모니지 VM 에서 로그를 받지 못했습니다 (코드 {r.returncode}): {r.stderr.strip()[-200:]}"
+    rows = r.stdout.splitlines()
+    if keyword:
+        rows = [x for x in rows if keyword.lower() in x.lower()]
+    rows = rows[-lines:]
+    for pat, rep in _REDACT:
+        rows = [pat.sub(rep, x) for x in rows]
+    body = "\n".join(x[:400] for x in rows)[-12000:]
+    head = f"쿠모니지 server 로그 {len(rows)}줄" + (f" ('{keyword}' 포함)" if keyword else "") + " (최근 300줄 안에서, 시각은 UTC)"
+    return head + "\n" + (body or "(해당하는 줄 없음)")
 
 
 if __name__ == "__main__":

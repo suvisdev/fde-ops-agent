@@ -13,7 +13,7 @@ CALLS = [
     ("search_logs", {"keyword": "", "source": "docker", "minutes": 60, "limit": 3}),
     ("search_logs", {"keyword": "", "source": "web", "minutes": 60, "limit": 3}),
     ("get_web_summary", {"minutes": 60}),
-    ("get_service_checks", {}),
+    ("get_service_checks", {}), ("get_kumoniji_logs", {"lines": 20}),
 ]
 
 

@@ -30,6 +30,8 @@ MODEL = os.environ.get("DEFAULT_MODEL", "claude")
 
 ALERT_PROMPT = """Zabbix 경보가 방금 디스코드로 왔다. 도구로 지금 상태를 확인하고 분석해라.
 반드시 get_service_checks 와 get_recent_problems 를 먼저 보고, 필요하면 로그도 본다.
+쿠모니지 경보면 get_kumoniji_logs 로 최근 로그(오류 위주)를 보고, 재시작으로 풀릴 문제인지(멈춤, 연결 끊김)
+코드나 DB 문제라 재시작해도 안 풀릴지 판단해서 말한다. 재시작은 사람이 버튼으로 정한다.
 PC(WSL) 꺼짐과 실제 장애를 구분하고, 결론 / 근거 / 사람이 할 일 순서로 짧게 답한다.
 
 경보 내용:
