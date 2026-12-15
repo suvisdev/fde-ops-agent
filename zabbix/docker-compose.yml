@@ -133,6 +133,7 @@ services:
         required: false
     environment:
       MCP_URL: http://mcp:8000/mcp
+      TZ: KST-9   # 봇이 쓰는 시각을 한국 시간으로 (slim 이미지에 시간대 파일이 없어 POSIX 형식)
     volumes:
       - agentdata:/data
       - ./keys:/keys:ro   # 쿠모니지 재시작 전용 열쇠 (setup_kumoniji_restart.sh, git 무시)
