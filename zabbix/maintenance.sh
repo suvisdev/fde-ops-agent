@@ -10,6 +10,7 @@
 # 대상 이름: mova, kumoniji, suvisdev-site, wsl-laptop, "Zabbix server", all
 set -euo pipefail
 cd "$(dirname "$0")"
+export TZ=Asia/Seoul   # 시각을 한국 시간으로 보여 준다 (서버 시계는 다른 시간대)
 exec python3 - "$@" <<'PY'
 import json, sys, time, urllib.request
 TOKEN = [l.split("=", 1)[1].strip() for l in open("mcp.env") if l.startswith("ZABBIX_API_TOKEN=")][0]

@@ -10,6 +10,7 @@
 # - docker 그룹에는 넣지 않는다(넣으면 VM 전체 권한이 됨). 그래서 컨테이너 안쪽은 안 보고 VM 만 본다.
 set -euo pipefail
 cd "$(dirname "$0")"
+export TZ=Asia/Seoul
 api() { python3 - "$@" <<'PY'
 import json, sys, urllib.request
 T = [l.split("=", 1)[1].strip() for l in open("mcp.env") if l.startswith("ZABBIX_API_TOKEN=")][0]
