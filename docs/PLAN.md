@@ -9,7 +9,7 @@
 | 2 | Zabbix 정보를 읽기 전용 MCP 도구로 감싸기 | 숙제 02 | 완료 (12-15) — `mcp-zabbix/`, 도구 3개(get_server_status, get_recent_problems, search_logs), 읽기 메서드만 허용, 127.0.0.1:8090 |
 | 3 | 에이전트가 MCP로 서버 상태 확인 + 메모리(실습 03) | 숙제 03, 실습 03 | 완료 (12-15) — `agent/`, `./ask.sh "질문"`. 모델 어댑터 `--model claude|qwen|gemma` (기본 Claude Haiku 5.5). 실제 질문과 메모리 이어 묻기 시험 통과 |
 | 4 | 다른 로그도 MCP로 | 숙제 04 | 완료 (12-15) — 웹 접속 기록(Caddy JSON)과 컨테이너 로그(syslog 드라이버 → `/var/log/docker-containers.log`)를 Zabbix 가 수집. MCP `search_logs` 에 web, docker 추가, `get_web_summary` 추가. Docker 소켓은 열지 않음 |
-| 5 | 에이전트 협업 구조 설계 문서 (dev, deploy, 총괄 Agent) | 고민해 보기 | |
+| 5 | 에이전트 협업 구조 설계 문서 (dev, deploy, 총괄 Agent) | 고민해 보기 | 완료 (12-15) — `docs/COLLAB_DESIGN.md`. 총괄 중심 별 모양, 메시지 봉투와 끝 표시, 장애/배포 시나리오, 총괄 판정 기준. 구현은 Deploy Agent(배포 확인)부터 |
 
 ## 제약
 

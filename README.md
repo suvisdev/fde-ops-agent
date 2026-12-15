@@ -5,6 +5,7 @@ FDE 강의 4강 숙제용 프로젝트. 발급받은 실습 서버(Tencent Light
 
 - 운영 중인 Mova(노트북 온프레미스)와는 **관계없다**. Mova 코드와 운영 환경은 건드리지 않는다.
 - 계획과 범위: [docs/PLAN.md](docs/PLAN.md)
+- 에이전트 협업 설계 (dev, deploy, 총괄): [docs/COLLAB_DESIGN.md](docs/COLLAB_DESIGN.md)
 
 ## 구조
 
