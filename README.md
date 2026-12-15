@@ -6,6 +6,7 @@ FDE 강의 4강 숙제용 프로젝트. 발급받은 실습 서버(Tencent Light
 - 운영 중인 Mova(노트북 온프레미스)와는 **관계없다**. Mova 코드와 운영 환경은 건드리지 않는다.
 - 계획과 범위: [docs/PLAN.md](docs/PLAN.md)
 - 에이전트 협업 설계 (dev, deploy, 총괄): [docs/COLLAB_DESIGN.md](docs/COLLAB_DESIGN.md)
+- 내 서비스 감시와 발표 시연 대본 (Mova, 디스코드 경보): [docs/DEMO_MOVA.md](docs/DEMO_MOVA.md)
 
 ## 구조
 
@@ -13,7 +14,7 @@ FDE 강의 4강 숙제용 프로젝트. 발급받은 실습 서버(Tencent Light
 .github/workflows/deploy.yml   main push → 러너가 SSH로 서버 접속 → 서버가 git fetch/reset
 site/                          상태 페이지 (서버의 Caddy가 직접 보여 줌)
 zabbix/docker-compose.yml      Zabbix 7.0 (postgres·server·agent2·web) + MCP. 웹 127.0.0.1:8081, MCP 127.0.0.1:8090
-mcp-zabbix/                    Zabbix 읽기 전용 MCP 서버 (도구 4개: 상태, 경보, 로그 검색[syslog/auth/web/docker], 웹 요약) + smoke_test.py
+mcp-zabbix/                    Zabbix 읽기 전용 MCP 서버 (도구 5개: 상태, 경보, 로그 검색[syslog/auth/web/docker], 웹 요약) + smoke_test.py
 agent/                         서버 진단 에이전트 (LangChain + MCP 도구 + SQLite 메모리). 서버에서 ./ask.sh "질문"
 docs/                          계획, 설계 문서
 ```
