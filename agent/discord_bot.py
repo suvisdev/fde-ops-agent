@@ -115,10 +115,15 @@ async def on_message(msg: discord.Message):
     if msg.author.id != OWNER:
         return
     is_dm = isinstance(ch, discord.DMChannel)
-    mentioned = client.user in msg.mentions
+    # 봇 계정 멘션 또는 봇 전용 역할 멘션(디스코드가 봇과 같은 이름으로 자동으로 만드는 역할, 자동완성에서 이쪽이 골라지기도 함)
+    my_roles = [r for r in getattr(getattr(msg.guild, "me", None), "roles", []) if r.managed]
+    mentioned = client.user in msg.mentions or any(r in msg.role_mentions for r in my_roles)
     if not (in_my_thread or is_dm or (in_channel and mentioned)):
         return
-    question = msg.content.replace(f"<@{client.user.id}>", "").strip()
+    question = msg.content.replace(f"<@{client.user.id}>", "").replace(f"<@!{client.user.id}>", "")
+    for r in my_roles:
+        question = question.replace(f"<@&{r.id}>", "")
+    question = question.strip()
     if not question:
         return
     if not allowed(asked, 10, 600):
