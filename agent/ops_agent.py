@@ -1,13 +1,17 @@
 """서버 진단 에이전트 (숙제 03, 실습 03 메모리).
 
 서버 안 컨테이너에서 돈다. Zabbix 읽기 전용 MCP 서버(http://mcp:8000/mcp)의 도구만 쓴다.
-- 모델: OpenAI 호환이면 무엇이든 (강의 Qwen/Gemma 등). 서버의 zabbix/agent.env 에 LLM_BASE_URL, LLM_MODEL, LLM_API_KEY.
+- 모델 어댑터: --model claude | qwen | gemma 로 질문마다 고른다(안 주면 agent.env 의 DEFAULT_MODEL, 없으면 claude).
+  - claude: Anthropic 공식 연결(langchain-anthropic). ANTHROPIC_MODEL(기본 claude-haiku-5-5), ANTHROPIC_API_KEY
+  - qwen / gemma: 강의 Runpod(OpenAI 호환, 강의 시간에만). QWEN_BASE_URL, QWEN_MODEL, GEMMA_BASE_URL, GEMMA_MODEL, LECTURE_API_KEY
+  - 대화 기억은 모델마다 따로 둔다(thread 이름 앞에 모델 이름을 붙임). 모델마다 대화 기록 모양이 달라 섞으면 깨질 수 있다.
 - 메모리(실습 03): 대화를 SQLite 체크포인터(/data/memory.db)에 thread 별로 저장 → 같은 --thread 로 이어서 물으면 앞 대화를 기억.
 - 폭주 방지: 한 질문당 그래프 단계 수 상한(recursion_limit), 도구는 읽기 전용뿐.
 
 사용:
   python ops_agent.py "서버 괜찮아?"                  # 질문 (기본 thread: default)
   python ops_agent.py --thread incident-1 "로그인 실패 있었어?"
+  python ops_agent.py --model qwen "서버 괜찮아?"       # 강의 모델로
   python ops_agent.py --check                          # 모델 없이 MCP 도구 연결만 확인
 """
 import argparse
@@ -42,21 +46,47 @@ async def load_tools():
     return await client.get_tools()
 
 
-def make_llm():
+MODELS = ("claude", "qwen", "gemma")
+
+
+def make_llm(choice: str):
+    """모델 어댑터: 이름 하나로 Claude 와 강의 모델(OpenAI 호환)을 바꿔 끼운다. 에이전트 나머지 코드는 그대로."""
+    if choice == "claude":
+        from langchain_anthropic import ChatAnthropic
+
+        if not os.environ.get("ANTHROPIC_API_KEY"):
+            raise SystemExit("ANTHROPIC_API_KEY 가 없습니다. 서버의 zabbix/agent.env 에 키를 넣으세요.")
+        # 최신 Claude 는 temperature 같은 샘플링 값을 받지 않으므로 넣지 않는다. 생각(thinking)은 모델 기본값을 쓴다.
+        return ChatAnthropic(
+            model=os.environ.get("ANTHROPIC_MODEL", "claude-haiku-5-5"),
+            max_tokens=4096,
+            timeout=120,
+            max_retries=2,
+        )
+    if choice not in MODELS:
+        raise SystemExit(f"--model 은 {', '.join(MODELS)} 중 하나여야 합니다: {choice}")
     from langchain_openai import ChatOpenAI
 
-    for k in ("LLM_BASE_URL", "LLM_MODEL"):
-        if not os.environ.get(k):
-            raise SystemExit(f"{k} 가 없습니다. 서버의 zabbix/agent.env 를 확인하세요.")
-    extra = {"chat_template_kwargs": {"enable_thinking": False}} if os.environ.get("LLM_NO_THINK", "1") == "1" else None
+    prefix = choice.upper()  # QWEN_ / GEMMA_
+    url, model = os.environ.get(f"{prefix}_BASE_URL"), os.environ.get(f"{prefix}_MODEL")
+    if not url or not model:
+        raise SystemExit(f"{prefix}_BASE_URL, {prefix}_MODEL 이 없습니다. 서버의 zabbix/agent.env 를 확인하세요.")
     return ChatOpenAI(
-        base_url=os.environ["LLM_BASE_URL"],
-        model=os.environ["LLM_MODEL"],
-        api_key=os.environ.get("LLM_API_KEY", "none"),
+        base_url=url,
+        model=model,
+        api_key=os.environ.get("LECTURE_API_KEY", "none"),
         temperature=0,
         timeout=120,
-        extra_body=extra,
+        extra_body={"chat_template_kwargs": {"enable_thinking": False}},  # Qwen 생각 모드 끄기(강의 설정)
     )
+
+
+def text_of(message) -> str:
+    """답 메시지에서 글자만 꺼낸다(Claude 는 생각 블록과 글 블록을 목록으로 돌려줌)."""
+    content = message.content
+    if isinstance(content, str):
+        return content
+    return "\n".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text").strip()
 
 
 async def check():
@@ -66,36 +96,40 @@ async def check():
     print(await status.ainvoke({}))
 
 
-async def ask(question: str, thread: str):
+async def ask(question: str, thread: str, choice: str):
     from langchain.agents import create_agent
     from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
     tools = await load_tools()
     async with AsyncSqliteSaver.from_conn_string(DB_PATH) as memory:
-        agent = create_agent(model=make_llm(), tools=tools, system_prompt=SYSTEM_PROMPT, checkpointer=memory)
-        config = {"configurable": {"thread_id": thread}, "recursion_limit": MAX_STEPS}
+        agent = create_agent(model=make_llm(choice), tools=tools, system_prompt=SYSTEM_PROMPT, checkpointer=memory)
+        config = {"configurable": {"thread_id": f"{choice}:{thread}"}, "recursion_limit": MAX_STEPS}
         result = await agent.ainvoke({"messages": [{"role": "user", "content": question}]}, config)
     for m in result["messages"]:
         for call in getattr(m, "tool_calls", None) or []:
             print(f"  (도구 호출) {call['name']} {call['args']}")
-    print(result["messages"][-1].content)
+    print(text_of(result["messages"][-1]))
 
 
 def main():
     p = argparse.ArgumentParser(description="서버 진단 에이전트")
     p.add_argument("question", nargs="?", help="질문")
     p.add_argument("--thread", default="default", help="대화 묶음 이름. 같은 이름이면 앞 대화를 기억")
+    p.add_argument("--model", choices=MODELS, default=os.environ.get("DEFAULT_MODEL", "claude"), help="쓸 모델 (기본: agent.env 의 DEFAULT_MODEL, 없으면 claude)")
     p.add_argument("--check", action="store_true", help="모델 없이 MCP 도구 연결만 확인")
     a = p.parse_args()
     if a.check:
         asyncio.run(check())
     elif a.question:
         try:
-            asyncio.run(ask(a.question, a.thread))
+            print(f"[모델: {a.model}]")
+            asyncio.run(ask(a.question, a.thread, a.model))
         except Exception as e:  # 모델 서버가 꺼져 있을 때가 가장 흔하다(강의 Runpod 은 강의 시간에만 켜짐)
             name = type(e).__name__
+            if "Authentication" in name or "PermissionDenied" in name:
+                raise SystemExit(f"모델 API 키가 거절되었습니다({name}). zabbix/agent.env 의 키를 확인하세요.")
             if "NotFound" in name or "Connection" in name or "Timeout" in name:
-                raise SystemExit(f"모델 서버에 연결하지 못했습니다({name}). 강의 모델은 강의 시간에만 켜집니다. zabbix/agent.env 의 LLM_BASE_URL 을 확인하세요.")
+                raise SystemExit(f"모델 서버에 연결하지 못했습니다({name}). 강의 모델은 강의 시간에만 켜집니다. zabbix/agent.env 의 설정을 확인하세요.")
             raise
     else:
         p.print_help()
