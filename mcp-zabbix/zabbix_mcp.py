@@ -243,5 +243,48 @@ def get_web_summary(minutes: int = 60) -> str:
     return "\n".join(lines)
 
 
+@mcp.tool()
+def get_service_checks() -> str:
+    """내 웹 서비스(Mova, Arda, 홈 AI, News, 쿠모니지)와 앱 백엔드가 도는 WSL 노트북의 지금 상태를 본다.
+    Zabbix 가 1분마다 바깥에서 접속해 본 결과(응답 코드, 응답 시간, 실패 여부)와 WSL ping, 지금 열린 경보를 보여 준다.
+    "Mova 괜찮아?", "내 서비스들 다 살아 있어?" 같은 질문에 먼저 쓴다.
+    화면(Vercel)은 PC 와 무관하고, 백엔드는 WSL 이 켜져 있어야 동작한다. WSL 꺼짐은 자주 있는 정상 상황이다."""
+    hosts = [h for h in _api("host.get", {"output": ["hostid", "host", "name"], "selectHostGroups": ["name"]})
+             if any(g["name"] == "웹 서비스" for g in h.get("hostgroups", []))]
+    if not hosts:
+        return "감시 중인 웹 서비스가 없습니다."
+    ids = [h["hostid"] for h in hosts]
+    items = _api("item.get", {"output": ["hostid", "key_", "lastvalue", "lastclock"], "hostids": ids, "webitems": True})
+    opened = _api("problem.get", {"output": ["name", "severity", "clock"], "hostids": ids, "recent": False})
+    by_host = {}
+    for it in items:
+        by_host.setdefault(it["hostid"], []).append(it)
+    lines = ["서비스 점검 (Zabbix 가 바깥에서 접속한 최근 결과)"]
+    for h in sorted(hosts, key=lambda x: x["name"]):
+        lines.append(f"[{h['name']}]")
+        its = by_host.get(h["hostid"], [])
+        for it in its:
+            if it["key_"].startswith("icmpping"):
+                state = "응답 있음" if it["lastvalue"] == "1" else "응답 없음 (꺼져 있음)"
+                lines.append(f"- WSL ping: {state} ({_when(it['lastclock'])})" if it["lastclock"] != "0" else "- WSL ping: 아직 결과 없음")
+        scen = sorted({it["key_"].split("[", 1)[1].split(",")[0].rstrip("]")
+                       for it in its if it["key_"].startswith("web.test.fail[")})
+        for name in scen:
+            v = {it["key_"]: it for it in its if f"[{name}" in it["key_"]}
+            fail = v.get(f"web.test.fail[{name}]", {})
+            code = next((x["lastvalue"] for k, x in v.items() if k.startswith("web.test.rspcode")), "?")
+            sec = next((x["lastvalue"] for k, x in v.items() if k.startswith("web.test.time")), "")
+            when = _when(fail["lastclock"]) if fail.get("lastclock", "0") != "0" else "아직 결과 없음"
+            ok = "정상" if fail.get("lastvalue") == "0" else "실패"
+            t = f", {float(sec):.2f}초" if sec else ""
+            lines.append(f"- {name}: {ok} (코드 {code}{t}, {when})")
+    if opened:
+        lines.append("지금 열린 경보:")
+        lines += [f"- [{SEVERITY[int(p['severity'])]}] {p['name']} (발생 {_when(p['clock'])})" for p in opened]
+    else:
+        lines.append("지금 열린 경보: 없음")
+    return "\n".join(lines)
+
+
 if __name__ == "__main__":
     mcp.run(transport="streamable-http")
