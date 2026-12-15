@@ -13,6 +13,9 @@
 - 안전장치: 사건당 담당 차례 A2A_MAX_TURNS(기본 4), 같은 담당에게 같은 질문 다시 금지, 자기 자신에게 묻기 금지,
   담당 하나가 A2A_SPOKE_TIMEOUT 초(기본 90) 안에 답 못 하면 "응답 없음"으로 적고 나머지로 결론.
 - 기록: 봉투는 /data/team.db 의 envelopes 표에 사건 id 와 함께 남는다. 스레드별 앞 대화도 같은 파일에(이어 묻기용).
+- 담당이 사는 곳(2단계): A2A_URL_<담당>(예: A2A_URL_KUMONIJI=http://spoke-kumoniji:8300/)이 있으면 그 담당은
+  따로 뜬 A2A 서버(spoke_server.py)를 HTTP(JSON-RPC message/send)로 부른다. 없으면 이 프로그램 안에서 돈다.
+  총괄은 먼저 Agent Card(/.well-known/agent-card.json)로 그 담당이 맞는지 확인한다.
 
 사용:
   python team.py "쿠모니지 괜찮아?"
@@ -84,7 +87,8 @@ SUMMARY_PROMPT = """너는 운영 팀의 총괄이다. 담당들의 보고를 �
 보고에 없는 내용은 쓰지 않는다(새로 확인하거나 추측하지 않는다).
 형식 (한국어, 짧게): 결론 한 줄(정상 / 주의 / 이상) → 근거(어느 담당이 무엇으로 확인했는지, 숫자와 시각) → 사람이 할 일.
 사람 판단이 필요하다고 한 담당이 있으면 맨 위에 "사람 판단 필요: (무엇을)"을 쓴다. 담당끼리 말이 다르면 둘 다 적는다.
-응답하지 못한 담당이 있으면 그 사실을 적고, 나머지 보고만으로 결론을 낸다."""
+응답하지 못한 담당이 있으면 그 사실을 적고, 나머지 보고만으로 결론을 낸다.
+담당이 응답하지 않은 것은 우리 운영 프로그램(담당 에이전트)의 문제이지 감시 대상 서비스의 장애가 아니다. 서비스 상태는 다른 담당이 확인한 값으로만 판단한다."""
 
 MARK = re.compile(r"\[\[\s*(DONE|NEED_HUMAN|NO_REPLY|END|NEED_INFO\s*:\s*[A-Za-z_]+)\s*\]\]")
 ASK = re.compile(r"^\s*질문\s*[:：]\s*(.+?)\s*$", re.M)
@@ -180,6 +184,12 @@ def build_graph(run_spoke, summarize_llm):
         if not env:
             return {"pending": {"to": first_spoke(state["question"]), "ask": state["question"], "by": "supervisor"}}
         last = env[-1]
+        if last["marker"] in ("TIMEOUT", "DOWN"):  # 담당 프로그램이 응답 없음: 아직 안 부른 담당에게 대신 맡긴다
+            backup = next((n for n in SPOKES if not any(e["from"] == n for e in env)), None)
+            if backup and len(env) < MAX_TURNS:
+                ask = f"{SPOKES[last['from']]['title']} 프로그램이 응답하지 않아 대신 네 도구로 확인할 수 있는 만큼 봐 줘: {state['question']}"
+                return {"pending": {"to": backup, "ask": ask, "by": "supervisor"}}
+            return {"pending": None}
         if not last["marker"].startswith("NEED_INFO:"):
             return {"pending": None}
         to, ask = last["marker"].split(":", 1)[1], last["ask"] or state["question"]
@@ -204,7 +214,9 @@ def build_graph(run_spoke, summarize_llm):
                 text, calls = await asyncio.wait_for(run_spoke(name, task_for(state, name, p["ask"], p["by"])), SPOKE_TIMEOUT)
                 body, marker, ask = parse(text)
             except asyncio.TimeoutError:
-                body, marker, ask, calls = f"{int(SPOKE_TIMEOUT)}초 안에 답하지 못함", "TIMEOUT", None, []
+                body, marker, ask, calls = f"담당 프로그램이 {int(SPOKE_TIMEOUT)}초 안에 답하지 못함 (서비스 상태와는 별개)", "TIMEOUT", None, []
+            except SpokeDown as e:  # 따로 뜬 담당이 꺼졌거나 실패: 나머지로 결론
+                body, marker, ask, calls = f"담당 프로그램에 닿지 못함 ({e}). 서비스 상태와는 별개", "DOWN", None, []
             env = {
                 "incident_id": state["incident_id"], "turn": turn, "from": name, "to": "supervisor",
                 "type": "diagnosis", "given": p["ask"], "asked_by": p["by"], "body": body, "marker": marker, "ask": ask,
@@ -217,7 +229,7 @@ def build_graph(run_spoke, summarize_llm):
 
     async def summarize(state: State):
         env, stop = state["envelopes"], state.get("stop")
-        if len(env) == 1 and not stop and env[0]["marker"] != "TIMEOUT":  # 담당 하나로 끝: 정리 호출을 아낀다
+        if len(env) == 1 and not stop and env[0]["marker"] not in ("TIMEOUT", "DOWN"):  # 담당 하나로 끝: 정리 호출을 아낀다
             text = env[0]["body"]
             if env[0]["marker"] == "NEED_HUMAN":
                 text = "**사람 판단 필요**\n" + text
@@ -260,13 +272,15 @@ async def run(question: str, thread: str, run_spoke, summarize_llm):
     return out["final"], out["envelopes"]
 
 
-async def handle(question: str, thread: str, choice: str):
-    """디스코드 봇과 CLI 가 부른다. (답 글, [(도구, 인자)], 차례대로 일한 담당 이름 목록)."""
+class SpokeDown(Exception):
+    """따로 뜬 담당에게 닿지 못했거나 담당이 실패를 알렸다."""
+
+
+def spoke_runner(tools, llm):
+    """담당의 두뇌: 자기 도구만 받은 에이전트. 이 프로그램 안(1단계)과 spoke_server.py(2단계)가 같이 쓴다."""
     from langchain.agents import create_agent
 
-    from ops_agent import load_tools, make_llm, text_of
-
-    tools, llm = await load_tools(), make_llm(choice)
+    from ops_agent import text_of
 
     async def run_spoke(name: str, task: str):
         spec = SPOKES[name]
@@ -277,9 +291,70 @@ async def handle(question: str, thread: str, choice: str):
         calls = [(c["name"], c["args"]) for m in r["messages"] for c in (getattr(m, "tool_calls", None) or [])]
         return text_of(r["messages"][-1]), calls
 
+    return run_spoke
+
+
+def spoke_urls() -> dict:
+    return {n: os.environ[f"A2A_URL_{n.upper()}"] for n in SPOKES if os.environ.get(f"A2A_URL_{n.upper()}")}
+
+
+def a2a_runner(urls: dict, local=None, transport=None):
+    """A2A 로 담당을 부르는 runner. urls 에 없는 담당은 local(같은 프로그램 안)로 돈다.
+    transport 는 시험에서 HTTP 없이 앱을 직접 붙일 때만 쓴다."""
+    import httpx
+
+    cards = {}
+
+    async def run_spoke(name: str, task: str):
+        if name not in urls:
+            if local is None:
+                raise SpokeDown(f"{name} 담당 주소가 없음")
+            return await local(name, task)
+        base = urls[name].rstrip("/")
+        incident = re.search(r"\[사건 ([^\]]+)\]", task)
+        try:
+            async with httpx.AsyncClient(transport=transport, timeout=SPOKE_TIMEOUT) as c:
+                if name not in cards:  # 처음 한 번: 자기소개 카드로 맞는 담당인지 확인
+                    card = (await c.get(f"{base}/.well-known/agent-card.json")).json()
+                    if not card.get("name", "").startswith(name):
+                        raise SpokeDown(f"카드 이름이 다름: {card.get('name')}")
+                    cards[name] = card
+                msg = {"role": "user", "messageId": str(uuid.uuid4()), "kind": "message",
+                       "parts": [{"kind": "text", "text": task}]}
+                if incident:
+                    msg["contextId"] = incident.group(1)
+                r = await c.post(f"{base}/", json={"jsonrpc": "2.0", "id": str(uuid.uuid4()), "method": "message/send", "params": {"message": msg}})
+                body = r.json()
+        except SpokeDown:
+            raise
+        except Exception as e:
+            raise SpokeDown(f"{type(e).__name__}") from e
+        if "error" in body:
+            raise SpokeDown(body["error"].get("message", "오류"))
+        task_obj = body.get("result") or {}
+        parts = [p for a in task_obj.get("artifacts") or [] for p in a.get("parts") or []]
+        text = "\n".join(p["text"] for p in parts if p.get("kind") == "text")
+        if (task_obj.get("status") or {}).get("state") != "completed":
+            raise SpokeDown(text or "완료되지 않음")
+        calls = [(e["tool"], e.get("args", {})) for p in parts if p.get("kind") == "data" for e in p["data"].get("evidence", [])]
+        return text, calls
+
+    run_spoke.cards = cards
+    return run_spoke
+
+
+async def handle(question: str, thread: str, choice: str):
+    """디스코드 봇과 CLI 가 부른다. (답 글, [(도구, 인자)], 차례대로 일한 담당 이름 목록, 사건 id)."""
+    from ops_agent import load_tools, make_llm
+
+    llm, urls = make_llm(choice), spoke_urls()
+    local = None if len(urls) == len(SPOKES) else spoke_runner(await load_tools(), llm)  # 모두 따로 뜨면 MCP 도 안 붙는다
+    run_spoke = a2a_runner(urls, local) if urls else local
+
     final, envs = await run(question, thread, run_spoke, llm)
     calls = [(c["tool"], c["args"]) for e in envs for c in e["evidence"]]
-    who = [SPOKES[e["from"]]["title"] + ("(응답 없음)" if e["marker"] == "TIMEOUT" else "") for e in envs]
+    tag = {"TIMEOUT": "(응답 없음)", "DOWN": "(응답 실패)"}
+    who = [SPOKES[e["from"]]["title"] + tag.get(e["marker"], "") + (" [A2A]" if e["from"] in urls else "") for e in envs]
     return final, calls, who, envs[0]["incident_id"] if envs else ""
 
 

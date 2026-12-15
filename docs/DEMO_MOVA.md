@@ -20,7 +20,7 @@ flowchart LR
 
 - 화면은 Vercel 에 있어서 PC 를 꺼도 뜬다(간판). 백엔드는 WSL 에서 돈다(주방).
 - Zabbix 는 세 가지를 본다: 화면, 백엔드의 `/health`(DB, Redis, 모델 연결까지), WSL 이 살아 있는지(ping).
-- 백엔드 `/health` 점검은 세 곳이다: Mova(`/health`), 홈 AI(`/portfolio/health`, Vercel 프록시를 거쳐), 쿠모니지. 홈 AI 는 자기 모델 설정과 허브 DB 를 따로 보는 전용 주소를 쓴다. News 는 전용 주소가 없어 같은 백엔드의 Mova 점검이 겸한다. (Arda 는 감시에서 뺌, Zabbix 에서 꺼 둠) 응답에 `"status":"ok"` 가 있어야 통과.
+- 백엔드 `/health` 점검은 네 곳이다: Mova(`/health`), 홈 AI(`/portfolio/health`), News(`/news/health`, DB 확인), 쿠모니지. 홈 AI 와 News 는 Vercel 프록시를 거쳐 각자 전용 주소를 본다. (Arda 는 감시에서 뺌, Zabbix 에서 꺼 둠) 응답에 `"status":"ok"` 가 있어야 통과.
 
 ## 경보 규칙과 시간
 

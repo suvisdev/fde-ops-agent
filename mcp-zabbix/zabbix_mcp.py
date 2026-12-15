@@ -262,6 +262,10 @@ def get_web_summary(minutes: int = 60) -> str:
     return "\n".join(lines)
 
 
+# Zabbix 점검 이름은 트리거가 가리키고 있어 바꾸지 않고, 보여 줄 때만 지금 하는 일에 맞는 이름으로
+SHOW_AS = {"홈·News 백엔드": "홈 AI 백엔드"}
+
+
 @mcp.tool()
 def get_service_checks() -> str:
     """내 웹 서비스(Mova, 홈 AI, News, 쿠모니지)와 앱 백엔드가 도는 WSL 노트북의 지금 상태를 본다.
@@ -297,7 +301,7 @@ def get_service_checks() -> str:
             when = _when(fail["lastclock"]) if fail.get("lastclock", "0") != "0" else "아직 결과 없음"
             ok = "정상" if fail.get("lastvalue") == "0" else "실패"
             t = f", {float(sec):.2f}초" if sec else ""
-            lines.append(f"- {name}: {ok} (코드 {code}{t}, {when})")
+            lines.append(f"- {SHOW_AS.get(name, name)}: {ok} (코드 {code}{t}, {when})")
     # 서비스 가동률(SLA): 이번 기간(한 달) 동안 실제로 살아 있던 비율과 목표
     for sla in _api("sla.get", {"output": ["slaid", "name", "slo"]}):
         try:

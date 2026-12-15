@@ -101,8 +101,9 @@ class Graph(unittest.TestCase):
         self.assertIn("모르는 담당", final)
 
     def test_timeout_spoke_is_reported(self):
-        final, envs, _, llm = go("쿠모니지", {"kumoniji": ["SLOW"], "zabbix": []})
-        self.assertEqual(envs[0]["marker"], "TIMEOUT")
+        final, envs, log, llm = go("쿠모니지", {"kumoniji": ["SLOW"], "zabbix": ["쿠모니지 /health 200\n[[DONE]]"]})
+        self.assertEqual([e["marker"] for e in envs], ["TIMEOUT", "DONE"])  # 남은 담당이 대신 본다
+        self.assertIn("대신", log[1][1])
         self.assertEqual(llm.calls, 1)  # 응답 없음도 총괄이 정리해서 알린다
 
     def test_history_and_envelopes_saved(self):
@@ -111,6 +112,94 @@ class Graph(unittest.TestCase):
         self.assertIn("첫 질문", log[0][1])  # 같은 스레드의 앞 대화가 담당에게 간다
         with team._db() as con:
             self.assertGreater(con.execute("SELECT COUNT(*) FROM envelopes").fetchone()[0], 0)
+
+
+
+# ---------- 2단계: 담당이 따로 뜬 A2A 서버일 때 ----------
+import httpx  # noqa: E402
+
+import spoke_server  # noqa: E402
+
+
+class Route(httpx.AsyncBaseTransport):
+    """주소의 호스트 이름으로 담당 서버(ASGI 앱)를 골라 붙인다. 진짜 네트워크 없이 HTTP 그대로 시험."""
+
+    def __init__(self, apps):
+        self.t = {h: httpx.ASGITransport(app=a) for h, a in apps.items()}
+
+    async def handle_async_request(self, request):
+        return await self.t[request.url.host].handle_async_request(request)
+
+
+def spoke_app(name, answers, seen):
+    async def run_task(text):
+        seen.append((name, text))
+        a = answers.pop(0)
+        if a == "BOOM":
+            raise RuntimeError("x")
+        return a, [("get_service_checks", {"n": 1})]
+    return spoke_server.make_app(name, run_task)
+
+
+URLS = {"zabbix": "http://spoke-zabbix:8300/", "kumoniji": "http://spoke-kumoniji:8300/"}
+
+
+def go_a2a(question, answers, urls=URLS, local=None):
+    seen = []
+    apps = {f"spoke-{n}": spoke_app(n, answers[n], seen) for n in team.SPOKES}
+    runner = team.a2a_runner(urls, local, transport=Route(apps))
+    final, envs = asyncio.run(team.run(question, "a2a", runner, FakeLLM()))
+    return final, envs, seen, runner
+
+
+class A2A(unittest.TestCase):
+    def test_card_and_rpc_shape(self):
+        app = spoke_app("kumoniji", ["괜찮음\n[[DONE]]"], [])
+
+        async def call():
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://k") as c:
+                card = (await c.get("/.well-known/agent-card.json")).json()
+                bad = (await c.post("/", json={"jsonrpc": "2.0", "id": 1, "method": "tasks/cancel"})).json()
+                ok = (await c.post("/", json={"jsonrpc": "2.0", "id": 2, "method": "message/send", "params": {
+                    "message": {"role": "user", "messageId": "m", "contextId": "inc-1", "parts": [{"kind": "text", "text": "hi"}]}}})).json()
+            return card, bad, ok
+
+        card, bad, ok = asyncio.run(call())
+        self.assertTrue(card["name"].startswith("kumoniji"))
+        self.assertIn("get_kumoniji_logs", card["x-tools"])
+        self.assertEqual(bad["error"]["code"], -32601)
+        self.assertEqual(ok["result"]["status"]["state"], "completed")
+        self.assertEqual(ok["result"]["contextId"], "inc-1")
+
+    def test_hand_off_over_http(self):
+        final, envs, seen, runner = go_a2a("쿠모니지 느려", {
+            "kumoniji": ["로그 정상\n질문: 서버는?\n[[NEED_INFO:zabbix]]"],
+            "zabbix": ["서버 정상\n[[DONE]]"]})
+        self.assertEqual([e["from"] for e in envs], ["kumoniji", "zabbix"])
+        self.assertEqual(envs[0]["evidence"], [{"tool": "get_service_checks", "args": {"n": 1}}])  # 근거가 HTTP 를 건너온다
+        self.assertIn("로그 정상", seen[1][1])
+        self.assertEqual(set(runner.cards), {"kumoniji", "zabbix"})  # 둘 다 카드로 확인
+
+    def test_spoke_failure_becomes_down(self):
+        final, envs, _, _ = go_a2a("쿠모니지", {"kumoniji": ["BOOM"], "zabbix": ["대신 확인: 정상\n[[DONE]]"]})
+        self.assertEqual([e["marker"] for e in envs], ["DOWN", "DONE"])
+        self.assertTrue(final.startswith("정리:"))  # 실패도 총괄이 정리해서 알린다
+
+    def test_unreachable_spoke_becomes_down(self):
+        urls = {**URLS, "kumoniji": "http://spoke-nowhere:8300/"}
+        final, envs, _, _ = go_a2a("쿠모니지", {"kumoniji": [], "zabbix": ["SLOWX"]}, urls={**urls, "zabbix": "http://spoke-nowhere:8300/"})
+        self.assertEqual([e["marker"] for e in envs], ["DOWN", "DOWN"])  # 둘 다 꺼지면 거기서 멈춘다
+
+    def test_mixed_local_and_remote(self):
+        local_seen = []
+
+        async def local(name, task):
+            local_seen.append(name)
+            return "로컬 진단 정상\n[[DONE]]", []
+
+        final, envs, seen, _ = go_a2a("서버?", {"kumoniji": [], "zabbix": []}, urls={"kumoniji": URLS["kumoniji"]}, local=local)
+        self.assertEqual(local_seen, ["zabbix"])
+        self.assertEqual(seen, [])
 
 
 if __name__ == "__main__":
