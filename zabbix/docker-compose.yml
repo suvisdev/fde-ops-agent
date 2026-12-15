@@ -72,5 +72,22 @@ services:
       - zabbix-server
     mem_limit: 192m
 
+  # 숙제 02: Zabbix 읽기 전용 MCP 서버. 서버 안(127.0.0.1:8090)에만 연다. 토큰은 zabbix/mcp.env(서버에만 있음).
+  # 내 PC에서 쓰려면 ssh -L 8090:127.0.0.1:8090 fde-server  →  http://localhost:8090/mcp
+  mcp:
+    build: ../mcp-zabbix
+    image: fde-zabbix-mcp
+    restart: unless-stopped
+    env_file:
+      - path: mcp.env
+        required: false
+    environment:
+      ZABBIX_URL: http://zabbix-web:8080/api_jsonrpc.php
+    ports:
+      - "127.0.0.1:8090:8000"
+    depends_on:
+      - zabbix-web
+    mem_limit: 128m
+
 volumes:
   pgdata:

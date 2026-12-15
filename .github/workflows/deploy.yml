@@ -32,7 +32,7 @@ jobs:
             echo "서버 안 확인: $(curl -fsS http://127.0.0.1/version.txt)"
             # Zabbix (숙제 01). 서버에 zabbix/.env(DB 비밀번호)가 있을 때만 띄운다.
             if [ -f zabbix/.env ]; then
-              docker compose -f zabbix/docker-compose.yml --env-file zabbix/.env up -d --remove-orphans
+              docker compose -f zabbix/docker-compose.yml --env-file zabbix/.env up -d --build --remove-orphans
               docker compose -f zabbix/docker-compose.yml --env-file zabbix/.env ps --format '{{.Service}} {{.State}}'
             else
               echo "zabbix/.env 가 없어 Zabbix는 건너뜀"
