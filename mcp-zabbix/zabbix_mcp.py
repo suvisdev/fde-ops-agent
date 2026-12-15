@@ -332,7 +332,7 @@ def get_service_checks() -> str:
     """내 웹 서비스(Mova, 홈 AI, News, 쿠모니지)와 앱 백엔드가 도는 WSL 노트북의 지금 상태를 본다.
     Zabbix 가 1분마다 바깥에서 접속해 본 결과(응답 코드, 응답 시간, 실패 여부)와 WSL ping, 지금 열린 경보를 보여 준다.
     "Mova 괜찮아?", "내 서비스들 다 살아 있어?", "쿠모니지 이번 달 가동률?" 같은 질문에 먼저 쓴다. 쿠모니지 한 달 가동률(SLA)도 함께 준다.
-    화면(Vercel)은 PC 와 무관하고, 백엔드는 WSL 이 켜져 있어야 동작한다. WSL 꺼짐은 자주 있는 정상 상황이다."""
+    화면(Vercel)은 PC 와 무관하다. Mova, 홈 AI, News 의 백엔드는 PC(WSL)에서 돈다. 쿠모니지는 구글 클라우드 VM 이라 PC 와 무관하다(PC 가 꺼져도 쿠모니지는 돌아야 한다). WSL 꺼짐은 자주 있는 정상 상황이다."""
     # Zabbix 에서 꺼 둔(감시 중지) 서비스는 빼고 본다
     hosts = [h for h in _api("host.get", {"output": ["hostid", "host", "name"], "selectHostGroups": ["name"], "filter": {"status": 0}})
              if any(g["name"] == "웹 서비스" for g in h.get("hostgroups", []))]
@@ -348,7 +348,8 @@ def get_service_checks() -> str:
         by_host.setdefault(it["hostid"], []).append(it)
     lines = ["서비스 점검 (Zabbix 가 바깥에서 접속한 최근 결과)",
              "판단 기준: 응답 시간은 각 줄의 평소 값과 비교한다. 5분 평균 3초를 넘으면 느림 경보, 연속으로 실패하면 응답 없음 경보가 울린다."
-             " 백엔드 실패와 WSL ping 응답 없음이 같이 있으면 장애가 아니라 PC 꺼짐이다."]
+             " Mova, 홈 AI, News 백엔드 실패와 WSL ping 응답 없음이 같이 있으면 장애가 아니라 PC 꺼짐이다."
+             " 쿠모니지는 구글 클라우드 VM 이라 PC 와 무관하므로, 쿠모니지 실패는 WSL 상태와 상관없이 장애로 본다."]
     for h in sorted(hosts, key=lambda x: x["name"]):
         lines.append(f"[{h['name']}]")
         its = by_host.get(h["hostid"], [])
