@@ -114,7 +114,10 @@ def parse(text: str):
 
 
 def first_spoke(question: str) -> str:
-    q = question.lower()
+    q = question
+    if "경보 내용:" in q:  # 경보 분석 지시문에는 "쿠모니지 경보면 …" 같은 안내가 늘 들어 있다. 경보 제목 한 줄만 보고 고른다
+        q = q.split("경보 내용:", 1)[1].strip().splitlines()[0] if q.split("경보 내용:", 1)[1].strip() else ""
+    q = q.lower()
     return "kumoniji" if ("쿠모니지" in q or "kumoniji" in q) else "zabbix"
 
 

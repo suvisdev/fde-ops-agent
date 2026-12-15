@@ -54,6 +54,9 @@ class Parse(unittest.TestCase):
         self.assertEqual(team.first_spoke("쿠모니지 괜찮아?"), "kumoniji")
         self.assertEqual(team.first_spoke("Problem: Kumoniji 백엔드"), "kumoniji")
         self.assertEqual(team.first_spoke("서버 괜찮아?"), "zabbix")
+        alert = "쿠모니지 경보면 get_kumoniji_logs 로 본다.\n\n경보 내용:\nProblem: News 백엔드 응답 없음\n설명\n지난 사건: 쿠모니지 …"
+        self.assertEqual(team.first_spoke(alert), "zabbix")
+        self.assertEqual(team.first_spoke(alert.replace("News", "쿠모니지")), "kumoniji")
 
 
 class Graph(unittest.TestCase):
