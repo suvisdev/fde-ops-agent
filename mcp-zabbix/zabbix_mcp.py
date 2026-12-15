@@ -1,15 +1,20 @@
 """Zabbix 읽기 전용 MCP 서버 (숙제 02).
 
-Zabbix API 중 '읽기' 메서드만 골라 AI 에이전트용 도구 3개로 감싼다.
+Zabbix API 중 '읽기' 메서드만 골라 AI 에이전트용 도구 4개로 감싼다.
 - get_server_status   : 서버 지금 상태 (CPU, 부하, 메모리, 디스크, 가동 시간, 에이전트 응답)
 - get_recent_problems : 최근 경보(트리거로 잡힌 문제)
-- search_logs         : syslog, auth.log 에서 단어 찾기
+- search_logs         : 로그에서 단어 찾기 — syslog, auth, web(Caddy 접속 기록), docker(컨테이너 로그)  [web, docker 는 숙제 04]
+- get_web_summary     : 웹 접속 기록 요약 (상태 코드별 개수, 많이 온 주소와 IP, 오류, 느린 요청)  [숙제 04]
+
+로그 파일은 MCP 가 직접 읽지 않는다. 전부 Zabbix 에이전트가 모으고, 여기서는 Zabbix API(history.get)로 읽기만 한다.
 
 API 토큰은 환경 변수 ZABBIX_API_TOKEN (서버의 zabbix/mcp.env) 에만 있고, 도구 결과에는 나오지 않는다.
 """
 import datetime as dt
+import json
 import logging
 import os
+from collections import Counter
 
 import httpx
 from mcp.server.fastmcp import FastMCP
@@ -25,7 +30,10 @@ ALLOWED_METHODS = {"host.get", "item.get", "history.get", "problem.get"}
 LOG_ITEMS = {
     "syslog": "log[/var/log/syslog,,,,skip]",
     "auth": "log[/var/log/auth.log,,,,skip]",
+    "web": "log[/var/log/caddy/access.log,,,,skip]",  # Caddy 접속 기록(JSON 한 줄 = 요청 하나)
+    "docker": "log[/var/log/docker-containers.log,,,,skip]",  # Zabbix, MCP 컨테이너 로그
 }
+SOURCE_OF_KEY = {v: k for k, v in LOG_ITEMS.items()}
 SEVERITY = ["미분류", "정보", "경고", "보통", "높음", "재난"]
 
 STATUS_KEYS = {
@@ -83,6 +91,47 @@ def _fmt(value: str, units: str) -> str:
     return f"{v:.2f}".rstrip("0").rstrip(".")
 
 
+def _log_rows(sources, minutes: int, cap: int = 2000):
+    """고른 로그 항목의 최근 줄을 최신순으로 가져온다. (줄 목록, 항목id→출처이름, 상한에 걸렸는지)"""
+    items = _api("item.get", {
+        "output": ["itemid", "key_"],
+        "host": DEFAULT_HOST,
+        "filter": {"key_": [LOG_ITEMS[x] for x in sources]},
+    })
+    name_of = {i["itemid"]: SOURCE_OF_KEY[i["key_"]] for i in items}
+    if not name_of:
+        return [], {}, False
+    rows = _api("history.get", {
+        "history": 2,  # 2 = 로그 값
+        "itemids": list(name_of),
+        "time_from": int(dt.datetime.now().timestamp()) - minutes * 60,
+        "sortfield": "clock",
+        "sortorder": "DESC",
+        "limit": cap,
+    })
+    return rows, name_of, len(rows) >= cap
+
+
+def _web(value: str):
+    """Caddy JSON 한 줄을 필요한 값만 남긴 dict 로. 형식이 다르면 None."""
+    try:
+        d = json.loads(value)
+        r = d["request"]
+        ua = (r.get("headers", {}).get("User-Agent") or [""])[0]
+        return {"ip": r.get("remote_ip", "?"), "method": r.get("method", "?"), "uri": r.get("uri", "?"),
+                "status": int(d.get("status", 0)), "ms": round(float(d.get("duration", 0)) * 1000, 1), "ua": ua[:60]}
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def _pretty(source: str, value: str) -> str:
+    if source == "web":
+        w = _web(value)
+        if w:
+            return f"{w['ip']} {w['method']} {w['uri']} → {w['status']} ({w['ms']}ms) {w['ua']}"
+    return value[:300]
+
+
 @mcp.tool()
 def get_server_status(host: str = DEFAULT_HOST) -> str:
     """서버의 지금 상태를 한눈에 본다: CPU 사용률, 부하(1/5/15분), 메모리, 디스크 사용률, 가동 시간, 에이전트 응답.
@@ -132,40 +181,65 @@ def get_recent_problems(hours: int = 24, limit: int = 20) -> str:
 @mcp.tool()
 def search_logs(keyword: str = "", source: str = "all", minutes: int = 60, limit: int = 20) -> str:
     """서버 로그에서 keyword 가 들어간 최근 줄을 찾는다(대소문자 무시). keyword 를 비우면 최근 줄을 그대로 보여 준다.
-    source: "syslog"(시스템 전반), "auth"(로그인, sudo, ssh 기록), "all"(둘 다).
-    예: 로그인 실패는 keyword="Failed password", source="auth". minutes 는 1~10080(7일), limit 는 1~100."""
+    source: "syslog"(시스템 전반), "auth"(로그인, sudo, ssh 기록), "web"(웹 접속 기록: IP, 주소, 상태 코드),
+    "docker"(Zabbix, MCP 컨테이너 로그, 줄 앞에 docker-컨테이너이름), "all"(전부).
+    예: 로그인 실패는 keyword="Failed password", source="auth". 컨테이너 오류는 keyword="error", source="docker".
+    웹 접속 전체 그림은 get_web_summary 를 먼저 쓰고, 특정 주소나 IP 를 볼 때 source="web" 으로 찾는다. minutes 는 1~10080(7일), limit 는 1~100."""
     if source not in ("all", *LOG_ITEMS):
-        return 'source 는 "all", "syslog", "auth" 중 하나여야 합니다.'
+        return f'source 는 "all", {", ".join(chr(34) + k + chr(34) for k in LOG_ITEMS)} 중 하나여야 합니다.'
     minutes = max(1, min(int(minutes), 10080))
     limit = max(1, min(int(limit), 100))
-    wanted = LOG_ITEMS.values() if source == "all" else [LOG_ITEMS[source]]
-    items = _api("item.get", {
-        "output": ["itemid", "key_"],
-        "host": DEFAULT_HOST,
-        "filter": {"key_": list(wanted)},
-    })
-    if not items:
+    rows, name_of, capped = _log_rows(list(LOG_ITEMS) if source == "all" else [source], minutes)
+    if not name_of:
         return "로그 수집 항목을 찾지 못했습니다."
-    name_of = {i["itemid"]: ("auth" if "auth.log" in i["key_"] else "syslog") for i in items}
-    since = int(dt.datetime.now().timestamp()) - minutes * 60
-    rows = _api("history.get", {
-        "history": 2,  # 2 = 로그 값
-        "itemids": list(name_of),
-        "time_from": since,
-        "sortfield": "clock",
-        "sortorder": "DESC",
-        "limit": 2000,
-    })
-    capped = len(rows) >= 2000
     kw = keyword.lower()
-    hits = [r for r in rows if kw in r["value"].lower()][:limit]
+    hits = []
+    for r in rows:
+        text = _pretty(name_of[r["itemid"]], r["value"])
+        if kw in text.lower() or kw in r["value"].lower():
+            hits.append((r, text))
+            if len(hits) >= limit:
+                break
     title = f"'{keyword}' 이(가) 들어간 줄" if keyword else "최근 줄"
     note = " — 최근 2000줄까지만 봤으니 minutes 를 줄여 다시 찾아보세요" if capped else ""
     if not hits:
         return f"최근 {minutes}분 {source} 로그에서 {title}이 없습니다. (살펴본 줄 {len(rows)}개{note})"
     lines = [f"최근 {minutes}분 {source} 로그 {title} {len(hits)}개 (최신순, 살펴본 줄 {len(rows)}개{note})"]
-    for r in hits:
-        lines.append(f"- [{name_of[r['itemid']]} {_when(r['clock'])}] {r['value'][:300]}")
+    for r, text in hits:
+        lines.append(f"- [{name_of[r['itemid']]} {_when(r['clock'])}] {text}")
+    return "\n".join(lines)
+
+
+@mcp.tool()
+def get_web_summary(minutes: int = 60) -> str:
+    """웹 사이트(Caddy) 접속 기록을 요약한다: 요청 수, 상태 코드별 개수(2xx 정상, 4xx 없는 주소 등, 5xx 서버 오류),
+    많이 요청된 주소와 IP 상위 5개, 최근 오류 요청, 가장 느린 요청.
+    "사이트 잘 돼?", "배포 뒤에 오류 나?", "이상한 접속 있어?" 같은 질문에 쓴다. minutes 는 1~10080(7일)."""
+    minutes = max(1, min(int(minutes), 10080))
+    rows, name_of, capped = _log_rows(["web"], minutes, cap=5000)
+    if not name_of:
+        return "웹 접속 기록 수집 항목을 찾지 못했습니다."
+    reqs = [(r, w) for r in rows if (w := _web(r["value"]))]
+    if not reqs:
+        return f"최근 {minutes}분 동안 웹 요청 기록이 없습니다."
+    by_class = Counter(f"{w['status'] // 100}xx" for _, w in reqs)
+    by_uri = Counter(w["uri"] for _, w in reqs)
+    by_ip = Counter(w["ip"] for _, w in reqs)
+    errors = [(r, w) for r, w in reqs if w["status"] >= 400][:5]
+    slow = max(reqs, key=lambda x: x[1]["ms"])
+    note = " (최근 5000건까지만 셈)" if capped else ""
+    lines = [
+        f"최근 {minutes}분 웹 요청 {len(reqs)}건{note}",
+        "- 상태 코드: " + ", ".join(f"{k} {v}건" for k, v in sorted(by_class.items())),
+        "- 많이 요청된 주소: " + ", ".join(f"{u} {n}건" for u, n in by_uri.most_common(5)),
+        "- 많이 요청한 IP: " + ", ".join(f"{ip} {n}건" for ip, n in by_ip.most_common(5)),
+        f"- 가장 느린 요청: {slow[1]['method']} {slow[1]['uri']} {slow[1]['ms']}ms ({_when(slow[0]['clock'])})",
+    ]
+    if errors:
+        lines.append("- 최근 오류 요청(4xx, 5xx):")
+        lines += [f"  - [{_when(r['clock'])}] {w['ip']} {w['method']} {w['uri']} → {w['status']}" for r, w in errors]
+    else:
+        lines.append("- 오류 요청(4xx, 5xx) 없음")
     return "\n".join(lines)
 
 

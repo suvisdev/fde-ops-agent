@@ -1,4 +1,4 @@
-"""MCP 서버 시험: 도구 목록을 받고 3개를 한 번씩 불러 본다. 컨테이너 안에서 실행."""
+"""MCP 서버 시험: 도구 목록을 받고 전부 한 번씩 불러 본다. 컨테이너 안에서 실행."""
 import asyncio
 import sys
 
@@ -10,6 +10,9 @@ CALLS = [
     ("get_server_status", {}),
     ("get_recent_problems", {"hours": 72}),
     ("search_logs", {"keyword": "sudo", "source": "auth", "minutes": 1440, "limit": 3}),
+    ("search_logs", {"keyword": "", "source": "docker", "minutes": 60, "limit": 3}),
+    ("search_logs", {"keyword": "", "source": "web", "minutes": 60, "limit": 3}),
+    ("get_web_summary", {"minutes": 60}),
 ]
 
 

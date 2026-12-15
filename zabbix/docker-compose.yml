@@ -5,6 +5,14 @@
 #   ssh -L 8081:127.0.0.1:8081 fde-server  →  브라우저 http://localhost:8081
 name: fde-zabbix
 
+# 숙제 04: 컨테이너 로그를 서버의 syslog 로 보낸다(태그 docker-컨테이너이름).
+# 서버의 rsyslog 가 /var/log/docker-containers.log 에 따로 모으고, Zabbix 가 그 파일을 수집 → MCP 로 본다.
+# docker logs 도 그대로 된다(Docker 의 로그 이중 저장). zabbix-agent 는 자기 로그가 다시 수집되는 고리를 피하려고 뺀다.
+x-logging: &syslog-logging
+  driver: syslog
+  options:
+    tag: "docker-{{.Name}}"
+
 x-db-env: &db-env
   DB_SERVER_HOST: postgres
   POSTGRES_DB: zabbix
@@ -22,6 +30,7 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
     mem_limit: 256m
+    logging: *syslog-logging
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U zabbix -d zabbix"]
       interval: 10s
@@ -35,6 +44,7 @@ services:
       <<: *db-env
       ZBX_CACHESIZE: 32M
       ZBX_STARTPOLLERS: "3"
+    logging: *syslog-logging
     depends_on:
       postgres:
         condition: service_healthy
@@ -66,6 +76,7 @@ services:
       <<: *db-env
       ZBX_SERVER_HOST: zabbix-server
       PHP_TZ: Asia/Seoul
+    logging: *syslog-logging
     ports:
       - "127.0.0.1:8081:8080"
     depends_on:
@@ -83,6 +94,7 @@ services:
         required: false
     environment:
       ZABBIX_URL: http://zabbix-web:8080/api_jsonrpc.php
+    logging: *syslog-logging
     ports:
       - "127.0.0.1:8090:8000"
     depends_on:
