@@ -8,6 +8,7 @@ Zabbix API 중 '읽기' 메서드만 골라 AI 에이전트용 도구 3개로 �
 API 토큰은 환경 변수 ZABBIX_API_TOKEN (서버의 zabbix/mcp.env) 에만 있고, 도구 결과에는 나오지 않는다.
 """
 import datetime as dt
+import logging
 import os
 
 import httpx
@@ -41,6 +42,7 @@ STATUS_KEYS = {
 }
 
 mcp = FastMCP("zabbix-readonly", host="0.0.0.0", port=8000)
+logging.getLogger("httpx").setLevel(logging.WARNING)  # 요청마다 찍히는 로그 끄기
 
 
 def _api(method: str, params: dict):
@@ -154,12 +156,14 @@ def search_logs(keyword: str = "", source: str = "all", minutes: int = 60, limit
         "sortorder": "DESC",
         "limit": 2000,
     })
+    capped = len(rows) >= 2000
     kw = keyword.lower()
     hits = [r for r in rows if kw in r["value"].lower()][:limit]
     title = f"'{keyword}' 이(가) 들어간 줄" if keyword else "최근 줄"
+    note = " — 최근 2000줄까지만 봤으니 minutes 를 줄여 다시 찾아보세요" if capped else ""
     if not hits:
-        return f"최근 {minutes}분 {source} 로그에서 {title}이 없습니다. (살펴본 줄 {len(rows)}개)"
-    lines = [f"최근 {minutes}분 {source} 로그 {title} {len(hits)}개 (최신순, 살펴본 줄 {len(rows)}개)"]
+        return f"최근 {minutes}분 {source} 로그에서 {title}이 없습니다. (살펴본 줄 {len(rows)}개{note})"
+    lines = [f"최근 {minutes}분 {source} 로그 {title} {len(hits)}개 (최신순, 살펴본 줄 {len(rows)}개{note})"]
     for r in hits:
         lines.append(f"- [{name_of[r['itemid']]} {_when(r['clock'])}] {r['value'][:300]}")
     return "\n".join(lines)
