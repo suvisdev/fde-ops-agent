@@ -34,6 +34,7 @@ jobs:
             if [ -f zabbix/.env ]; then
               docker compose -f zabbix/docker-compose.yml --env-file zabbix/.env up -d --build --remove-orphans
               docker compose -f zabbix/docker-compose.yml --env-file zabbix/.env ps --format '{{.Service}} {{.State}}'
+              docker compose -f zabbix/docker-compose.yml --env-file zabbix/.env --profile manual build agent -q
             else
               echo "zabbix/.env 가 없어 Zabbix는 건너뜀"
             fi

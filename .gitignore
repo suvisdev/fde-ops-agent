@@ -3,3 +3,4 @@
 site/version.txt
 __pycache__/
 .venv/
+*.env

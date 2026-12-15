@@ -89,5 +89,23 @@ services:
       - zabbix-web
     mem_limit: 128m
 
+  # 숙제 03: 서버 진단 에이전트. 늘 떠 있지 않고 물어볼 때만 실행(./ask.sh "질문").
+  # 모델 설정은 zabbix/agent.env(서버에만 있음). 대화 기억은 agentdata 볼륨의 SQLite.
+  agent:
+    build: ../agent
+    image: fde-ops-agent-agent
+    profiles: ["manual"]
+    env_file:
+      - path: agent.env
+        required: false
+    environment:
+      MCP_URL: http://mcp:8000/mcp
+    volumes:
+      - agentdata:/data
+    depends_on:
+      - mcp
+    mem_limit: 384m
+
 volumes:
   pgdata:
+  agentdata:
