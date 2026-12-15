@@ -147,11 +147,14 @@ def get_server_status(host: str = DEFAULT_HOST) -> str:
     if not items:
         return f"호스트 '{host}' 의 항목을 찾지 못했습니다."
     by_key = {i["key_"]: i for i in items}
+    has = {label for key, label in STATUS_KEYS.items() if by_key.get(key) and by_key[key]["lastclock"] != "0"}
     lines = [f"[{host}] 지금 상태"]
     for key, label in STATUS_KEYS.items():
         i = by_key.get(key)
         if not i or i["lastclock"] == "0":
-            lines.append(f"- {label}: 값 없음")
+            if label not in has:  # 같은 이름을 다른 항목이 이미 보여 주면(디스크: 컨테이너 판과 일반 서버 판) 빈 줄을 넣지 않는다
+                lines.append(f"- {label}: 값 없음")
+                has.add(label)
             continue
         lines.append(f"- {label}: {_fmt(i['lastvalue'], i['units'])} (측정 {_when(i['lastclock'])})")
     return "\n".join(lines)
@@ -169,7 +172,7 @@ def get_recent_problems(hours: int = 24, limit: int = 20) -> str:
         "output": ["eventid", "name", "severity", "clock", "r_eventid"],
         "source": 0, "object": 0, "value": 1,  # 트리거가 만든 "문제 발생" 기록
         "time_from": since,
-        "selectHosts": ["name"],
+        "selectHosts": ["name", "status"],
         "sortfield": ["clock", "eventid"],
         "sortorder": "DESC",
         "limit": limit,
@@ -185,6 +188,8 @@ def get_recent_problems(hours: int = 24, limit: int = 20) -> str:
         if end:
             mins = max(0, end - int(e["clock"])) / 60
             state = f"해결 {_when(end)} ({mins:.0f}분 동안)" if mins >= 1 else f"해결 {_when(end)} (1분 안)"
+        elif any(h.get("status") == "1" for h in e.get("hosts", [])):
+            state = "감시를 꺼 둔 대상이라 닫히지 않은 채 남음 (지금 장애 아님)"
         else:
             state = "아직 열림"
         lines.append(f"- [{SEVERITY[int(e['severity'])]}] [{host}] {e['name']} — 발생 {_when(e['clock'])}, {state}")
