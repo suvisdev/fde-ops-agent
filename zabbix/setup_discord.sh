@@ -38,8 +38,9 @@ ok "$R"; TID=$(grep -o '"triggerids":\["[0-9]*' <<<"$R" | grep -o '[0-9]*$')
 sleep 90
 api "{\"jsonrpc\":\"2.0\",\"method\":\"trigger.update\",\"params\":{\"triggerid\":\"$TID\",\"expression\":\"last(/Zabbix server/agent.ping)<0\"},\"id\":1}" >/dev/null
 sleep 90
-api "{\"jsonrpc\":\"2.0\",\"method\":\"alert.get\",\"params\":{\"output\":[\"status\",\"error\",\"subject\"],\"sortfield\":\"alertid\",\"sortorder\":\"DESC\",\"limit\":2},\"id\":1}" \
-  | python3 -c "import sys,json; [print('보낸 기록:', a['subject'][:60], '→', {'0':'보내는 중','1':'보냄','2':'실패'}[a['status']], a['error'][:80]) for a in json.load(sys.stdin)['result']]"
+# 시험 경보는 결과 확인보다 먼저 지운다(확인 단계가 실패해도 남지 않게)
 api "{\"jsonrpc\":\"2.0\",\"method\":\"trigger.delete\",\"params\":[\"$TID\"],\"id\":1}" >/dev/null
+api "{\"jsonrpc\":\"2.0\",\"method\":\"alert.get\",\"params\":{\"output\":[\"status\",\"error\",\"subject\"],\"sortfield\":\"alertid\",\"sortorder\":\"DESC\",\"limit\":2},\"id\":1}" \
+  | python3 -c "import sys,json; [print('보낸 기록:', a['subject'][:60], '→', {'0':'보내는 중','1':'보냄','2':'실패'}.get(a['status'], a['status']), a['error'][:80]) for a in json.load(sys.stdin).get('result', [])]" || echo "보낸 기록을 읽지 못했습니다(설정은 끝남)."
 echo "시험 경보는 지웠습니다. 디스코드 채널에 '문제'와 '해결' 메시지가 왔는지 확인하세요."
 unset T
