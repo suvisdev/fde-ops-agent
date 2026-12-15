@@ -9,6 +9,8 @@ Zabbix API 중 '읽기' 메서드만 골라 AI 에이전트용 도구 4개로 �
 로그 파일은 MCP 가 직접 읽지 않는다. 전부 Zabbix 에이전트가 모으고, 여기서는 Zabbix API(history.get)로 읽기만 한다.
 
 API 토큰은 환경 변수 ZABBIX_API_TOKEN (서버의 zabbix/mcp.env) 에만 있고, 도구 결과에는 나오지 않는다.
+그 토큰의 주인은 Zabbix 의 읽기 전용 사용자 mcp-reader(역할 "MCP 읽기 전용", 12-15)다. 역할의 API 허용 목록이 아래
+ALLOWED_METHODS 와 같아서, 이 코드에 실수가 있어도 Zabbix 가 쓰기와 비밀 읽기를 직접 거절한다(두 겹). 관리 토큰은 zabbix/admin.env.
 """
 import datetime as dt
 import json

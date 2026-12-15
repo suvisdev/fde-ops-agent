@@ -13,7 +13,7 @@ cd "$(dirname "$0")"
 export TZ=Asia/Seoul   # 시각을 한국 시간으로 보여 준다 (서버 시계는 다른 시간대)
 exec python3 - "$@" <<'PY'
 import json, sys, time, urllib.request
-TOKEN = [l.split("=", 1)[1].strip() for l in open("mcp.env") if l.startswith("ZABBIX_API_TOKEN=")][0]
+TOKEN = [l.split("=", 1)[1].strip() for l in open("admin.env") if l.startswith("ZABBIX_API_TOKEN=")][0]  # 관리 토큰 (mcp.env 는 읽기 전용)
 def api(m, p):
     r = urllib.request.Request("http://127.0.0.1:8081/api_jsonrpc.php", json.dumps({"jsonrpc": "2.0", "method": m, "params": p, "id": 1}).encode(),
                                {"Content-Type": "application/json-rpc", "Authorization": "Bearer " + TOKEN})

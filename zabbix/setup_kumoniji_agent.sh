@@ -13,7 +13,7 @@ cd "$(dirname "$0")"
 export TZ=Asia/Seoul
 api() { python3 - "$@" <<'PY'
 import json, sys, urllib.request
-T = [l.split("=", 1)[1].strip() for l in open("mcp.env") if l.startswith("ZABBIX_API_TOKEN=")][0]
+T = [l.split("=", 1)[1].strip() for l in open("admin.env") if l.startswith("ZABBIX_API_TOKEN=")][0]  # 관리 토큰 (mcp.env 는 읽기 전용)
 r = urllib.request.Request("http://127.0.0.1:8081/api_jsonrpc.php", json.dumps({"jsonrpc": "2.0", "method": sys.argv[1], "params": json.loads(sys.argv[2]), "id": 1}).encode(),
                            {"Content-Type": "application/json-rpc", "Authorization": "Bearer " + T})
 d = json.load(urllib.request.urlopen(r, timeout=30))

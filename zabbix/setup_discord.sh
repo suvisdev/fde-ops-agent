@@ -5,8 +5,8 @@
 # - 끝에 시험 경보를 하나 만들었다가 풀어서, 디스코드에 "문제"와 "해결" 두 메시지가 오는지 확인한다.
 set -euo pipefail
 cd "$(dirname "$0")"
-T=$(sed -n 's/^ZABBIX_API_TOKEN=//p' mcp.env)
-[ -n "$T" ] || { echo "zabbix/mcp.env 에 ZABBIX_API_TOKEN 이 없습니다"; exit 1; }
+T=$(sed -n 's/^ZABBIX_API_TOKEN=//p' admin.env)  # 관리 토큰 (mcp.env 는 MCP 전용 읽기 토큰)
+[ -n "$T" ] || { echo "zabbix/admin.env 에 ZABBIX_API_TOKEN 이 없습니다"; exit 1; }
 api() { curl -s -m 20 http://127.0.0.1:8081/api_jsonrpc.php -H "Content-Type: application/json-rpc" -H "Authorization: Bearer $T" -d "$1"; }
 ok() { grep -q '"result"' <<<"$1" || { echo "실패: $(sed 's/https:[^"]*/[가림]/g' <<<"$1")"; exit 1; }; }
 
