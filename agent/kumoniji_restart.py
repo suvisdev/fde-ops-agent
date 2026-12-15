@@ -33,7 +33,9 @@ def ready() -> bool:
 
 def _health() -> str:
     try:
-        with urllib.request.urlopen(HEALTH, timeout=8) as r:
+        # Cloudflare 가 파이썬 기본 이름(Python-urllib)은 막아서(403) 이름을 붙인다
+        req = urllib.request.Request(HEALTH, headers={"User-Agent": "fde-ops-agent/1.0"})
+        with urllib.request.urlopen(req, timeout=8) as r:
             return json.load(r).get("status", "?")
     except Exception as e:
         return f"응답 없음 ({type(e).__name__})"
