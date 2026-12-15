@@ -1,0 +1,137 @@
+"""디스코드에서 진단 에이전트와 대화하는 봇.
+
+- 정해진 채널에서 봇을 @멘션하면 그 메시지에 스레드를 열고 답한다. 스레드 안에서는 멘션 없이 이어 물으면 된다(스레드 하나 = 대화 하나, 앞 내용을 기억).
+- Zabbix 경보(웹훅 메시지, 제목이 "Problem:")가 채널에 올라오면 스스로 스레드를 열고 AI 분석을 단다. 해결 알림(Resolved)에는 답하지 않는다.
+- 주인(DISCORD_OWNER_ID) 한 사람의 메시지에만 답한다. 다른 사람, 다른 채널은 무시한다. 주인이 보낸 DM 에도 답한다.
+- 에이전트는 읽기 전용 도구만 쓴다. 디스코드로 무엇을 시켜도 서버를 바꿀 수 없다.
+- 비용 보호: 10분에 질문 10번, 1시간에 경보 분석 6번까지. 한 번에 하나씩만 처리한다.
+
+환경 변수(서버 zabbix/bot.env, git 에 안 올라감):
+  DISCORD_BOT_TOKEN   봇 토큰 (비밀)
+  DISCORD_OWNER_ID    내 디스코드 사용자 ID (숫자)
+  DISCORD_CHANNEL_ID  경보가 오는 채널 ID (숫자)
+"""
+import asyncio
+import os
+import time
+from collections import deque
+
+import discord
+
+from ops_agent import answer
+
+TOKEN = os.environ.get("DISCORD_BOT_TOKEN", "")
+OWNER = int(os.environ.get("DISCORD_OWNER_ID", "0") or 0)
+CHANNEL = int(os.environ.get("DISCORD_CHANNEL_ID", "0") or 0)
+MODEL = os.environ.get("DEFAULT_MODEL", "claude")
+
+ALERT_PROMPT = """Zabbix 경보가 방금 디스코드로 왔다. 도구로 지금 상태를 확인하고 분석해라.
+반드시 get_service_checks 와 get_recent_problems 를 먼저 보고, 필요하면 로그도 본다.
+PC(WSL) 꺼짐과 실제 장애를 구분하고, 결론 / 근거 / 사람이 할 일 순서로 짧게 답한다.
+
+경보 내용:
+{alert}"""
+
+lock = asyncio.Lock()
+asked = deque()     # 질문 시각 (10분 창)
+analysed = deque()  # 경보 분석 시각 (1시간 창)
+
+
+def allowed(q: deque, limit: int, window: int) -> bool:
+    now = time.monotonic()
+    while q and now - q[0] > window:
+        q.popleft()
+    if len(q) >= limit:
+        return False
+    q.append(now)
+    return True
+
+
+def friendly(e: Exception) -> str:
+    n = type(e).__name__
+    if n in ("AuthenticationError", "PermissionDeniedError"):
+        return "모델 API 키가 거절되었습니다. 서버의 zabbix/agent.env 를 확인해 주세요."
+    if n in ("NotFoundError", "APIConnectionError", "APITimeoutError", "ConnectError", "ReadTimeout"):
+        return "모델 서버에 연결하지 못했습니다. 잠시 뒤 다시 물어봐 주세요."
+    return f"답을 만들다 오류가 났습니다 ({n}). 서버에서 `docker logs` 로 확인해 주세요."
+
+
+def chunks(text: str, size: int = 1900):
+    """디스코드 한 메시지는 2000자까지라 나눠 보낸다."""
+    text = text or "(빈 답)"
+    while text:
+        cut = text.rfind("\n", 0, size) if len(text) > size else len(text)
+        cut = cut if cut > 0 else size
+        yield text[:cut]
+        text = text[cut:].lstrip("\n")
+
+
+async def reply(where, question: str, thread_key: str):
+    async with lock:
+        async with where.typing():
+            try:
+                text, calls = await answer(question, thread_key, MODEL)
+                used = ", ".join(sorted({n for n, _ in calls})) or "없음"
+                text = f"{text}\n\n-# 쓴 도구: {used}"
+            except Exception as e:  # 답을 못 해도 봇은 살아 있어야 한다
+                print("오류:", repr(e), flush=True)
+                text = friendly(e)
+    for part in chunks(text):
+        await where.send(part)
+
+
+intents = discord.Intents.default()
+intents.message_content = True
+client = discord.Client(intents=intents)
+
+
+@client.event
+async def on_ready():
+    print(f"디스코드 봇 접속: {client.user} (주인 {OWNER}, 채널 {CHANNEL})", flush=True)
+
+
+@client.event
+async def on_message(msg: discord.Message):
+    if msg.author.id == client.user.id:
+        return
+    ch = msg.channel
+    in_channel = getattr(ch, "id", None) == CHANNEL
+    in_my_thread = isinstance(ch, discord.Thread) and ch.parent_id == CHANNEL and ch.owner_id == client.user.id
+
+    # 1) Zabbix 경보 (웹훅이 보낸 메시지) → 스레드를 열고 분석
+    if in_channel and msg.webhook_id and msg.embeds:
+        title = msg.embeds[0].title or ""
+        if not title.startswith("Problem:"):
+            return
+        if not allowed(analysed, 6, 3600):
+            print("경보 분석 한도 넘음, 건너뜀:", title, flush=True)
+            return
+        alert = f"{title}\n{msg.embeds[0].description or ''}"
+        thread = await msg.create_thread(name=f"AI 분석: {title[8:60].strip()}", auto_archive_duration=1440)
+        await reply(thread, ALERT_PROMPT.format(alert=alert[:1500]), f"discord-{thread.id}")
+        return
+
+    # 2) 사람의 질문: 주인만
+    if msg.author.id != OWNER:
+        return
+    is_dm = isinstance(ch, discord.DMChannel)
+    mentioned = client.user in msg.mentions
+    if not (in_my_thread or is_dm or (in_channel and mentioned)):
+        return
+    question = msg.content.replace(f"<@{client.user.id}>", "").strip()
+    if not question:
+        return
+    if not allowed(asked, 10, 600):
+        await msg.reply("10분에 10번까지만 물어볼 수 있게 해 두었습니다. 잠시 뒤 다시 물어봐 주세요.")
+        return
+    if in_channel:  # 채널에서 멘션 → 그 메시지에 스레드를 열어 대화를 이어 간다
+        thread = await msg.create_thread(name=question[:60] or "질문", auto_archive_duration=1440)
+        await reply(thread, question, f"discord-{thread.id}")
+    else:
+        await reply(ch, question, f"discord-{ch.id}")
+
+
+if __name__ == "__main__":
+    if not (TOKEN and OWNER and CHANNEL):
+        raise SystemExit("DISCORD_BOT_TOKEN, DISCORD_OWNER_ID, DISCORD_CHANNEL_ID 가 필요합니다 (서버 zabbix/bot.env).")
+    client.run(TOKEN)

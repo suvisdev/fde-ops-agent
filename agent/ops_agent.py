@@ -102,7 +102,8 @@ async def check():
     print(await status.ainvoke({}))
 
 
-async def ask(question: str, thread: str, choice: str):
+async def answer(question: str, thread: str, choice: str):
+    """질문 하나에 답한다. (답 글, 이번 질문에서 부른 도구 목록)을 돌려준다. CLI 와 디스코드 봇이 같이 쓴다."""
     from langchain.agents import create_agent
     from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
@@ -113,10 +114,15 @@ async def ask(question: str, thread: str, choice: str):
         result = await agent.ainvoke({"messages": [{"role": "user", "content": question}]}, config)
     msgs = result["messages"]
     start = max(i for i, m in enumerate(msgs) if getattr(m, "type", "") == "human")  # 이번 질문부터만
-    for m in msgs[start:]:
-        for call in getattr(m, "tool_calls", None) or []:
-            print(f"  (도구 호출) {call['name']} {call['args']}")
-    print(text_of(result["messages"][-1]))
+    calls = [(c["name"], c["args"]) for m in msgs[start:] for c in (getattr(m, "tool_calls", None) or [])]
+    return text_of(msgs[-1]), calls
+
+
+async def ask(question: str, thread: str, choice: str):
+    text, calls = await answer(question, thread, choice)
+    for name, args in calls:
+        print(f"  (도구 호출) {name} {args}")
+    print(text)
 
 
 def main():

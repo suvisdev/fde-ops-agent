@@ -118,6 +118,28 @@ services:
       - mcp
     mem_limit: 384m
 
+  # 디스코드 봇: 진단 에이전트와 디스코드로 대화, 경보가 오면 AI 분석을 스레드로 단다.
+  # zabbix/bot.env(토큰, 주인 ID, 채널 ID)가 있을 때만 배포가 띄운다(setup_discord_bot.sh).
+  bot:
+    build: ../agent
+    image: fde-ops-agent-agent
+    profiles: ["bot"]
+    restart: unless-stopped
+    entrypoint: ["python", "-u", "discord_bot.py"]
+    env_file:
+      - path: agent.env
+        required: false
+      - path: bot.env
+        required: false
+    environment:
+      MCP_URL: http://mcp:8000/mcp
+    volumes:
+      - agentdata:/data
+    depends_on:
+      - mcp
+    logging: *syslog-logging
+    mem_limit: 320m
+
 volumes:
   pgdata:
   agentdata:

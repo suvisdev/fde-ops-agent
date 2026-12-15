@@ -35,6 +35,10 @@ jobs:
               docker compose -f zabbix/docker-compose.yml --env-file zabbix/.env up -d --build --remove-orphans
               docker compose -f zabbix/docker-compose.yml --env-file zabbix/.env ps --format '{{.Service}} {{.State}}'
               docker compose -f zabbix/docker-compose.yml --env-file zabbix/.env --profile manual build agent -q
+              # 디스코드 봇: zabbix/bot.env 가 있을 때만 (setup_discord_bot.sh 로 만듦)
+              if [ -f zabbix/bot.env ]; then
+                docker compose -f zabbix/docker-compose.yml --env-file zabbix/.env --profile bot up -d bot
+              fi
             else
               echo "zabbix/.env 가 없어 Zabbix는 건너뜀"
             fi
