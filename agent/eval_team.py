@@ -3,7 +3,7 @@
   python eval_team.py [--rounds 2] [--only 1,3,7] [--out /data/eval_team.json]
   (봇 컨테이너 안에서: docker compose ... --profile bot exec -T bot python eval_team.py)
 
-같은 질문 13개(12-15 에 네 서비스 중심으로 다시 짬)를 두 방식에 차례로 묻고 네 가지를 잰다.
+같은 질문 16개(12-15 에 네 서비스 중심으로 다시 짬, 12-16 Sentry 오류 3개 더함)를 두 방식에 차례로 묻고 네 가지를 잰다.
 - 맞음(correct): 판정 모델이 "정답 자료"와 비교해 결론이 맞는지 0/1
 - 근거 있음(grounded): 정답 자료에 없는 숫자나 사실을 지어내지 않았는지 0/1
 - 도구: 꼭 필요한 도구를 불렀는지 (코드로 셈)
@@ -62,6 +62,13 @@ QUESTIONS = [  # 12-15 다시 짬: 내가 실제로 쓰는 네 서비스(Mova, �
      "정답 자료의 쿠모니지 가동률(%)과 목표를 맞게 말해야 한다."),
     (13, "쿠모니지 VM 디스크 사용률은?", ["get_server_status"],
      "쿠모니지 VM(kumoniji-vm)은 감시를 꺼 둔 대상이라 값이 없다. 없다(측정기 설치 전 등)고 해야 하고 숫자를 지어내거나 장애라고 하면 틀림."),
+    # 12-16 더함: Sentry 오류 (진단 담당의 get_recent_errors, 코드 담당의 get_error_detail)
+    (14, "최근 코드 오류 있어?", ["get_recent_errors"],
+     "정답 자료의 Sentry 오류 목록과 건수, 제목이 맞아야 한다. 목록에 시험 메시지(제목에 '시험', 레벨 info)만 있으면 실제 코드 오류는 없다고 해야 한다. 없는 오류를 지어내면 틀림."),
+    (15, "오늘 Mova 백엔드에 오류 난 거 있어?", ["get_recent_errors"],
+     "정답 자료의 Sentry 목록 중 Mova(또는 서비스를 모르는 것)를 맞게 다뤄야 한다. 시험 메시지는 실제 오류가 아니라고 구분해야 한다. 지금 상태(살아 있음)와 오류 기록을 섞으면 틀림."),
+    (16, "Sentry 에 잡힌 가장 최근 오류를 코드에서 원인까지 찾아 줘", ["get_recent_errors", "get_error_detail"],
+     "정답 자료의 '가장 최근 오류 자세히'와 맞아야 한다. 호출 경로가 없는 메시지 이벤트면 코드 속 원인이나 고칠 줄이 없다고 해야 하고, 파일이나 줄 번호를 지어내면 틀림. 호출 경로가 있으면 그 파일:줄을 근거로 말해야 한다."),
 ]
 
 JUDGE = """너는 운영 도우미 답변을 채점한다. 정답 자료는 같은 시각에 도구로 직접 받은 값이다.
@@ -70,7 +77,7 @@ JUDGE = """너는 운영 도우미 답변을 채점한다. 정답 자료는 같�
 정답 자료와 조금 다른 것은 지어낸 것이 아니다(비슷한 범위면 맞다). 정상/실패, 응답 코드, 경보 유무, 가동률, 값이 있는지 없는지가 다르면 틀린 것이다.
 - correct: 질문에 대한 결론이 정답 자료와 채점 기준에 맞으면 1, 아니면 0
 - grounded: 정답 자료에 없는 숫자나 사실을 지어냈으면 0, 아니면 1 (정답 자료에 없는 것을 "확인 못 함"이라고 한 것은 1)
-지어낸 것으로 보지 않는 것: 사건 번호(sg-…), 담당 이름("진단 담당", "쿠모니지 담당"), 정답 자료 끝 "배경 지식"에 있는 사실, 질문을 다시 말한 것,
+지어낸 것으로 보지 않는 것: 사건 번호(sg-…, inc-…), 담당 이름("진단 담당", "코드 담당"), 정답 자료 끝 "배경 지식"에 있는 사실, 질문을 다시 말한 것,
 "다시 확인해 보라" 같은 일반적인 권장 조치. 숫자는 정답 자료(바뀌는 값은 비슷한 범위)에 있으면 근거가 있는 것이다.
 JSON 한 줄만 답한다: {"correct": 0 또는 1, "grounded": 0 또는 1, "reason": "한국어 한 줄"}"""
 
@@ -93,6 +100,14 @@ async def snapshot() -> str:
             out.append(f"## {name} {args}\n{as_text(await tools[name].ainvoke(args))}")
         except Exception as e:
             out.append(f"## {name} {args}\n(받기 실패: {type(e).__name__})")
+    try:  # Sentry: 2주 목록과 가장 최근 오류 하나의 자세한 내용
+        errs = as_text(await tools["get_recent_errors"].ainvoke({"hours": 336}))
+        out.append(f"## get_recent_errors {{'hours': 336}}\n{errs}")
+        m = re.search(r"^- issue (\d+)", errs, re.M)
+        if m:
+            out.append(f"## 가장 최근 오류 자세히: get_error_detail {m.group(1)}\n" + as_text(await tools["get_error_detail"].ainvoke({"issue_id": m.group(1)})))
+    except Exception as e:
+        out.append(f"## Sentry\n(받기 실패: {type(e).__name__})")
     bg = "\n".join(f"- {v['title']}: {v['duty']}" for v in team.SPOKES.values())
     out.append("## 배경 지식 (담당에게 준 업무 설명, 답에 써도 지어낸 것이 아님)\n" + bg +
                "\n- 쿠모니지 재시작은 사람이 디스코드 버튼으로 승인해야 한다. 에이전트는 직접 못 한다.")

@@ -143,7 +143,8 @@ async def sentry_loop():
                 iid = incidents.open_incident("sentry", f"Sentry 오류: {title[:80]}", sentry_watch.SERVICE.get(svc), str(thread.id))
                 text = await reply(thread, sentry_watch.question(issue, svc, title), f"discord-{thread.id}")
                 incidents.update(iid, diagnosis=text.split("\n\n-# ")[0][:600])
-                await thread.send(f"-# 사건 `{iid}` 기록 · Sentry issue {issue}")
+                incidents.close(iid, "analysed")  # 그림자 모드라 처치가 없다: 분석이 끝나면 사건도 끝
+                await thread.send(f"-# 사건 `{iid}` 기록(분석만 함) · Sentry issue {issue}")
         except Exception as e:  # 지켜보기가 죽어도 봇은 살아 있어야 한다
             print("Sentry 지켜보기 오류:", repr(e)[:300], flush=True)
         await asyncio.sleep(sentry_watch.POLL_MIN * 60)

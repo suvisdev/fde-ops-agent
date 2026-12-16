@@ -53,6 +53,15 @@ class Records(unittest.TestCase):
         incidents.resolved_by_zabbix("Resolved in 1m 0s: 쿠모니지 백엔드 응답 없음")
         self.assertEqual(incidents.get(b)["outcome"], "open")  # 처치한 사건의 결과는 수리 확인이 정한다
 
+    def test_sentry_analysis_closes(self):
+        iid = incidents.open_incident("sentry", "Sentry 오류: ZeroDivisionError x", "mova")
+        incidents.update(iid, diagnosis="원인: n 이 0")
+        incidents.close(iid, "analysed")
+        r = incidents.get(iid)
+        self.assertEqual(r["outcome"], "analysed")
+        self.assertIn("분석만 함", incidents.line(r))
+        self.assertNotEqual(incidents.open_incident("sentry", "Sentry 오류: ZeroDivisionError x", "mova"), iid)  # 닫힌 뒤 같은 제목은 새 사건
+
     def test_past_finds_similar_same_service(self):
         old = incidents.open_incident("alert", "홈 AI 백엔드 응답 없음 (3번 연속, WSL 은 켜져 있음)")
         incidents.update(old, diagnosis="Ollama 꺼짐")
