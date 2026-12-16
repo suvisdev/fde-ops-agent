@@ -1,24 +1,24 @@
-"""운영 팀 (A2A 1단계): 총괄 하나 + 담당, 별 모양(스타 토폴로지).
+"""운영 팀 (A2A 1단계): 상황실 하나 + 담당, 별 모양(스타 토폴로지).
 
-설계: docs/COLLAB_DESIGN.md. 담당끼리는 직접 말하지 않고 모든 메시지가 총괄을 거친다.
+설계: docs/COLLAB_DESIGN.md. 담당끼리는 직접 말하지 않고 모든 메시지가 상황실을 거친다.
 
-  사람(디스코드) → 총괄 ─┬─ 진단 담당(zabbix): 실습 서버, 내 서비스 점검, 경보 기록, 쿠모니지 게임 서버 로그, Sentry 오류
-                          └─ 코드 담당(code): Sentry 오류와 코드를 읽고 원인과 고칠 안을 쓴다(그림자 모드: 아무것도 바꾸지 않음)
+  사람(디스코드) → 상황실 ─┬─ 진단팀(zabbix): 실습 서버, 내 서비스 점검, 경보 기록, 쿠모니지 게임 서버 로그, Sentry 오류
+                          └─ 코드팀(code): Sentry 오류와 코드를 읽고 원인과 고칠 안을 쓴다(그림자 모드: 아무것도 바꾸지 않음)
 
-- 12-16: 쿠모니지 담당을 진단 담당에 합쳤다. 하는 일(읽고 판단)이 같고 보는 대상만 달랐기 때문이다.
-  담당은 역할이 다를 때만 나눈다. 12-16 코드 담당을 더했다: 진단은 "지금 무엇이 왜 아픈가", 코드는 "코드 어디를 어떻게 고치나".
+- 12-16: 쿠모니지 담당을 진단팀에 합쳤다. 하는 일(읽고 판단)이 같고 보는 대상만 달랐기 때문이다.
+  담당은 역할이 다를 때만 나눈다. 12-16 코드팀을 더했다: 진단은 "지금 무엇이 왜 아픈가", 코드는 "코드 어디를 어떻게 고치나".
 
 - 담당은 각자 정해진 도구만 받는다(코드로 나눔). 모두 읽기 전용이다. 재시작 같은 쓰기는 여기 없고, 봇의 승인 버튼만 한다.
-- 담당의 답은 같은 봉투(envelope)에 담긴다. 답 끝의 끝 표시를 보고 총괄이 다음 차례를 정한다(LangGraph).
+- 담당의 답은 같은 봉투(envelope)에 담긴다. 답 끝의 끝 표시를 보고 상황실이 다음 차례를 정한다(LangGraph).
     [[DONE]] 끝 / [[NEED_INFO:담당]] + "질문: ..." 다른 담당에게 물어 달라 / [[NEED_HUMAN]] 사람 판단이 필요하다
-- 총괄의 길 고르기는 모델이 아니라 규칙이다(예측 가능, 시험 가능). 모델은 담당들의 보고를 한 번에 정리할 때만 쓴다.
+- 상황실의 길 고르기는 모델이 아니라 규칙이다(예측 가능, 시험 가능). 모델은 담당들의 보고를 한 번에 정리할 때만 쓴다.
   담당 하나가 바로 끝내면 정리도 건너뛴다(호출 1번 = 지금 단일 에이전트와 같은 비용).
 - 안전장치: 사건당 담당 차례 A2A_MAX_TURNS(기본 4), 같은 담당에게 같은 질문 다시 금지, 자기 자신에게 묻기 금지,
   담당 하나가 A2A_SPOKE_TIMEOUT 초(기본 90) 안에 답 못 하면 "응답 없음"으로 적고 나머지로 결론.
 - 기록: 봉투는 /data/team.db 의 envelopes 표에 사건 id 와 함께 남는다. 스레드별 앞 대화도 같은 파일에(이어 묻기용).
 - 담당이 사는 곳(2단계): A2A_URL_<담당>(예: A2A_URL_KUMONIJI=http://spoke-kumoniji:8300/)이 있으면 그 담당은
   따로 뜬 A2A 서버(spoke_server.py)를 HTTP(JSON-RPC message/send)로 부른다. 없으면 이 프로그램 안에서 돈다.
-  총괄은 먼저 Agent Card(/.well-known/agent-card.json)로 그 담당이 맞는지 확인한다.
+  상황실은 먼저 Agent Card(/.well-known/agent-card.json)로 그 담당이 맞는지 확인한다.
 
 사용:
   python team.py "쿠모니지 괜찮아?"
@@ -42,7 +42,7 @@ SPOKE_STEPS = int(os.environ.get("MAX_STEPS", "12"))
 
 SPOKES = {
     "zabbix": {
-        "title": "진단 담당",
+        "title": "진단팀",
         "tools": ["get_server_status", "get_recent_problems", "search_logs", "get_web_summary", "get_service_checks", "get_kumoniji_logs", "get_recent_errors"],
         "duty": """실습 서버(Zabbix 로 감시 중)와 내 서비스의 바깥 점검(Mova, 홈 AI, News 화면과 백엔드 /health, 쿠모니지 /health), WSL 노트북이 켜져 있는지, 경보 기록.
 - get_server_status: CPU, 부하, 메모리, 디스크, 가동 시간. get_recent_problems: 경보 기록(해결된 것 포함, 몇 분 동안)
@@ -59,7 +59,7 @@ SPOKES = {
 - 감시를 꺼 둔 대상(Arda 등)의 열린 경보는 꺼 두기 전에 남은 지난 기록이다. 이것만 있으면 결론은 '정상: 지금 장애로 볼 근거 없음(감시를 꺼 둔 대상)'이다. '확인 못 함'이나 '주의'로 흐리지 않는다.""",
     },
     "code": {
-        "title": "코드 담당",
+        "title": "코드팀",
         "tools": ["get_recent_errors", "get_error_detail", "read_code"],
         "duty": """Sentry 에 잡힌 코드 오류의 원인을 코드에서 찾고 고칠 안을 쓴다. 너는 아무것도 바꾸거나 올리지 않는다. 네 답의 '수리 요청' 줄을 보고, 봇이 별도의 수리 작업(초안 PR, 머지는 사람)을 부를지 정한다.
 - 순서: get_error_detail(issue 번호) → 호출 경로의 맨 아래 내 코드 줄부터 read_code(경로, 줄, ref=배포 버전) → 필요하면 그 함수를 부르는 쪽도 read_code
@@ -73,7 +73,7 @@ SPOKES = {
 
 SPOKE_PROMPT = """가장 중요한 규칙: 추측하지 말고 도구로 확인한 값만 근거로 말한다. 너는 읽기만 할 수 있고 서버를 바꿀 수 없다.
 
-너는 운영 팀의 '{title}'({name})이다. 총괄이 일을 맡긴다. 다른 담당과 직접 말하지 않고, 필요하면 총괄에게 부탁한다.
+너는 운영 팀의 '{title}'({name})이다. 상황실이 일을 맡긴다. 다른 담당과 직접 말하지 않고, 필요하면 상황실에게 부탁한다.
 다른 담당: {others}
 
 맡은 일
@@ -98,11 +98,11 @@ SPOKE_PROMPT = """가장 중요한 규칙: 추측하지 말고 도구로 확인�
 다시 한 번: 도구 결과에 없는 내용은 지어내지 말고 "확인 못 함"이라고 쓴다. 같은 도구를 같은 인자로 반복 호출하지 않는다.
 시각은 도구가 준 그대로(월-일 시:분) 쓰고 연도를 붙이지 않는다."""
 
-SUMMARY_PROMPT = """너는 운영 팀의 총괄이다. 담당들의 보고를 합쳐 사람에게 한 번에 보고한다.
+SUMMARY_PROMPT = """너는 운영 팀의 상황실이다. 담당들의 보고를 합쳐 사람에게 한 번에 보고한다.
 보고에 없는 내용은 쓰지 않는다(새로 확인하거나 추측하지 않는다).
 형식 (한국어, 짧게): 결론 한 줄(정상 / 주의 / 이상) → 근거(어느 담당이 무엇으로 확인했는지, 숫자와 시각, 담당이 적은 평소 값과 기준) → 사람이 할 일.
 사람 판단이 필요하다고 한 담당이 있으면 맨 위에 "사람 판단 필요: (무엇을)"을 쓴다. 담당끼리 말이 다르면 둘 다 적는다.
-담당 이름은 둘씩이다(예: 진단 담당 = zabbix 담당). 보고가 들어온 담당은 응답한 것이다.
+담당 이름은 둘씩이다(예: 진단팀 = zabbix 담당). 보고가 들어온 담당은 응답한 것이다.
 '응답하지 못함'은 끝 표시가 TIMEOUT 이나 DOWN 인 보고뿐이다. 그런 담당이 있으면 그 사실을 적고, 나머지 보고만으로 결론을 낸다.
 담당이 응답하지 않은 것은 우리 운영 프로그램(담당 에이전트)의 문제이지 감시 대상 서비스의 장애가 아니다. 서비스 상태는 다른 담당이 확인한 값으로만 판단한다."""
 
@@ -131,8 +131,8 @@ def first_spoke(question: str) -> str:
         q = q.split("경보 내용:", 1)[1].strip().splitlines()[0] if q.split("경보 내용:", 1)[1].strip() else ""
     q = q.lower()
     if "code" in SPOKES and (question.startswith("[Sentry]") or re.search(r"코드\s*(에서|속|어디)", question)):
-        return "code"  # Sentry 새 오류 알림(sentry_watch.py)과 '코드에서 원인' 질문은 코드 담당부터
-    if "kumoniji" in SPOKES and ("쿠모니지" in q or "kumoniji" in q):  # 쿠모니지 담당을 따로 둘 때만(12-16 부터 진단 담당이 다 본다)
+        return "code"  # Sentry 새 오류 알림(sentry_watch.py)과 '코드에서 원인' 질문은 코드팀부터
+    if "kumoniji" in SPOKES and ("쿠모니지" in q or "kumoniji" in q):  # 쿠모니지 담당을 따로 둘 때만(12-16 부터 진단팀이 다 본다)
         return "kumoniji"
     return "zabbix"
 
@@ -166,7 +166,7 @@ def save_history(thread: str, question: str, answer: str):
 
 
 def spoke_body(incident_id: str, name: str) -> str:
-    """사건에서 그 담당이 마지막으로 보낸 보고 본문(총괄 정리 전 원본). 수리 요청 판단은 정리본이 아니라 이것으로 한다."""
+    """사건에서 그 담당이 마지막으로 보낸 보고 본문(상황실 정리 전 원본). 수리 요청 판단은 정리본이 아니라 이것으로 한다."""
     with _db() as con:
         rows = con.execute("SELECT body FROM envelopes WHERE incident_id=? ORDER BY turn DESC", (incident_id,)).fetchall()
     for (b,) in rows:
@@ -183,7 +183,7 @@ def show(incident_id: str):
         print(json.dumps(json.loads(b), ensure_ascii=False, indent=2))
 
 
-# ---------- 총괄 그래프 ----------
+# ---------- 상황실 그래프 ----------
 class State(TypedDict, total=False):
     incident_id: str
     question: str
@@ -195,7 +195,7 @@ class State(TypedDict, total=False):
 
 
 def task_for(state: State, to: str, ask: str, by: str) -> str:
-    lines = [f"[사건 {state['incident_id']}] 총괄이 맡긴 일"]
+    lines = [f"[사건 {state['incident_id']}] 상황실이 맡긴 일"]
     if by != "supervisor":
         lines.append(f"({SPOKES[by]['title']}가 부탁한 질문)")
     lines.append(ask)
@@ -276,9 +276,9 @@ def build_graph(run_spoke, summarize_llm):
 
                 text = text_of(await summarize_llm.ainvoke([("system", SUMMARY_PROMPT), ("human", human)]))
             except Exception as e:  # 정리 모델이 실패해도 보고는 전한다
-                text = f"(총괄 정리 실패: {type(e).__name__}. 담당 보고를 그대로 보냅니다)\n\n{reports}"
+                text = f"(상황실 정리 실패: {type(e).__name__}. 담당 보고를 그대로 보냅니다)\n\n{reports}"
         if stop:
-            text += f"\n\n-# 총괄: 안전장치로 여기서 멈춤 ({stop})"
+            text += f"\n\n-# 상황실: 안전장치로 여기서 멈춤 ({stop})"
         return {"final": text}
 
     g = StateGraph(State)
@@ -387,7 +387,7 @@ def a2a_runner(urls: dict, local=None, transport=None):
 
 
 async def ask_spoke(name: str, task: str, choice: str = "claude"):
-    """담당 하나에게 바로 일을 맡긴다(총괄 그래프 없이). 수리 뒤 확인처럼 누구에게 물을지 이미 정해진 일에 쓴다."""
+    """담당 하나에게 바로 일을 맡긴다(상황실 그래프 없이). 수리 뒤 확인처럼 누구에게 물을지 이미 정해진 일에 쓴다."""
     urls = spoke_urls()
     if name in urls:
         run_spoke = a2a_runner(urls)
@@ -415,7 +415,7 @@ async def handle(question: str, thread: str, choice: str):
 
 
 def main():
-    p = argparse.ArgumentParser(description="운영 팀 (총괄 + 담당)")
+    p = argparse.ArgumentParser(description="운영 팀 (상황실 + 담당)")
     p.add_argument("question", nargs="?")
     p.add_argument("--thread", default=None)
     p.add_argument("--model", default=os.environ.get("DEFAULT_MODEL", "claude"))

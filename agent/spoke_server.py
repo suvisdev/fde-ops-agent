@@ -7,10 +7,10 @@ A2A 규격 중 꼭 필요한 두 가지만 연다(강의 예제의 listener 가 
   POST /                              JSON-RPC 2.0 "message/send": 일을 받아 Task(완료, 답 글 + 근거)로 돌려준다
   GET  /health                        살아 있나
 
-- 담당은 기억이 없다(stateless). 앞 대화와 다른 담당의 보고는 총괄이 일감 글에 넣어 보낸다. contextId = 사건 id.
-- 포트를 밖으로 열지 않는다. 같은 compose 네트워크의 총괄(봇)만 부른다.
+- 담당은 기억이 없다(stateless). 앞 대화와 다른 담당의 보고는 상황실이 일감 글에 넣어 보낸다. contextId = 사건 id.
+- 포트를 밖으로 열지 않는다. 같은 compose 네트워크의 상황실(봇)만 부른다.
 - 모델 키(agent.env)와 MCP 주소만 받는다. 쿠모니지 SSH 열쇠는 MCP 서버에만 있다(담당은 읽기 도구를 부를 뿐).
-- 나중에 쿠모니지 담당을 VM 으로 옮기면 이 파일을 그대로 VM 에서 띄우고 총괄의 A2A_URL_KUMONIJI 만 바꾼다.
+- 나중에 쿠모니지 담당을 VM 으로 옮기면 이 파일을 그대로 VM 에서 띄우고 상황실의 A2A_URL_KUMONIJI 만 바꾼다.
 """
 import asyncio
 import datetime as dt
@@ -79,11 +79,11 @@ def make_app(name: str, run_task):
         from langchain_core.callbacks import get_usage_metadata_callback
 
         async with busy:
-            with get_usage_metadata_callback() as cb:  # 이 일에 쓴 모델 토큰(총괄이 비용을 합산하도록 돌려준다)
+            with get_usage_metadata_callback() as cb:  # 이 일에 쓴 모델 토큰(상황실이 비용을 합산하도록 돌려준다)
                 try:
                     answer, calls = await run_task(text)
                     state, parts = "completed", [{"kind": "text", "text": answer}]
-                except Exception as e:  # 담당 안의 실패는 Task 상태로 알린다(총괄이 "응답 실패"로 적는다)
+                except Exception as e:  # 담당 안의 실패는 Task 상태로 알린다(상황실이 "응답 실패"로 적는다)
                     state, parts, calls = "failed", [{"kind": "text", "text": f"담당 안에서 실패: {type(e).__name__}"}], []
             usage = {m: {"input_tokens": u.get("input_tokens", 0), "output_tokens": u.get("output_tokens", 0)} for m, u in cb.usage_metadata.items()}
         task = {

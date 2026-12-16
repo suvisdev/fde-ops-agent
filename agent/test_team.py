@@ -1,4 +1,4 @@
-"""운영 팀(team.py) 시험: 모델 없이 가짜 담당으로 총괄의 길 고르기와 안전장치를 본다.
+"""운영 팀(team.py) 시험: 모델 없이 가짜 담당으로 상황실의 길 고르기와 안전장치를 본다.
 
   python test_team.py      (이미지 안: docker compose ... run --rm --entrypoint python agent test_team.py)
 """
@@ -11,8 +11,8 @@ os.environ["TEAM_DB"] = os.path.join(tempfile.mkdtemp(), "team.db")
 os.environ["A2A_SPOKE_TIMEOUT"] = "0.5"
 import team  # noqa: E402
 
-PROD = dict(team.SPOKES)  # 운영 구성(12-16: 진단 담당 + 코드 담당)
-# 아래 시험들은 담당 둘 사이의 장치(길 고르기, 서로 묻기, A2A)를 본다. 진단 담당 + 시험용 둘째 담당으로 고정한다
+PROD = dict(team.SPOKES)  # 운영 구성(12-16: 진단팀 + 코드팀)
+# 아래 시험들은 담당 둘 사이의 장치(길 고르기, 서로 묻기, A2A)를 본다. 진단팀 + 시험용 둘째 담당으로 고정한다
 team.SPOKES.clear()
 team.SPOKES.update({"zabbix": PROD["zabbix"], "kumoniji": {"title": "쿠모니지 담당", "tools": ["get_kumoniji_logs"], "duty": "시험용 둘째 담당"}})
 
@@ -108,8 +108,8 @@ class Graph(unittest.TestCase):
         self.assertEqual([e["from"] for e in envs], ["kumoniji", "zabbix"])
         self.assertEqual(envs[1]["given"], "PC 와 실습 서버 상태는?")
         self.assertEqual(envs[1]["asked_by"], "kumoniji")
-        self.assertIn("로그에 오류 없음", log[1][1])  # 진단 담당은 쿠모니지 담당의 보고를 받아 본다
-        self.assertEqual(llm.calls, 1)  # 둘 이상이면 총괄이 정리
+        self.assertIn("로그에 오류 없음", log[1][1])  # 진단팀은 쿠모니지 담당의 보고를 받아 본다
+        self.assertEqual(llm.calls, 1)  # 둘 이상이면 상황실이 정리
         self.assertTrue(final.startswith("정리:"))
 
     def test_need_human_marked(self):
@@ -141,7 +141,7 @@ class Graph(unittest.TestCase):
         final, envs, log, llm = go("쿠모니지", {"kumoniji": ["SLOW"], "zabbix": ["쿠모니지 /health 200\n[[DONE]]"]})
         self.assertEqual([e["marker"] for e in envs], ["TIMEOUT", "DONE"])  # 남은 담당이 대신 본다
         self.assertIn("대신", log[1][1])
-        self.assertEqual(llm.calls, 1)  # 응답 없음도 총괄이 정리해서 알린다
+        self.assertEqual(llm.calls, 1)  # 응답 없음도 상황실이 정리해서 알린다
 
     def test_history_and_envelopes_saved(self):
         go("첫 질문", {"zabbix": ["답1\n[[DONE]]"], "kumoniji": []}, thread="h")
@@ -220,7 +220,7 @@ class A2A(unittest.TestCase):
     def test_spoke_failure_becomes_down(self):
         final, envs, _, _ = go_a2a("쿠모니지", {"kumoniji": ["BOOM"], "zabbix": ["대신 확인: 정상\n[[DONE]]"]})
         self.assertEqual([e["marker"] for e in envs], ["DOWN", "DONE"])
-        self.assertTrue(final.startswith("정리:"))  # 실패도 총괄이 정리해서 알린다
+        self.assertTrue(final.startswith("정리:"))  # 실패도 상황실이 정리해서 알린다
 
     def test_unreachable_spoke_becomes_down(self):
         urls = {**URLS, "kumoniji": "http://spoke-nowhere:8300/"}

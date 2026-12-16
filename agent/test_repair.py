@@ -91,7 +91,7 @@ class Repair(unittest.TestCase):
         self.assertIn("고친 쪽이 아니라 네가 다시 잰다", log["asked"][0])
         inc = incidents.get(self.iid)
         self.assertEqual((inc["action"], inc["approved_by"], inc["outcome"]), ("쿠모니지 재시작", "주인", "resolved"))
-        self.assertIn("진단 담당: 나음", inc["verify"])
+        self.assertIn("진단팀: 나음", inc["verify"])
         self.assertIn("처치 뒤 나음", report)
 
     def test_waits_for_new_measurement(self):

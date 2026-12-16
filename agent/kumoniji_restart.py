@@ -91,7 +91,7 @@ class RestartView(discord.ui.View):
         _last = time.monotonic()
         await self._close(it, f"{it.user.display_name} 님이 승인, 재시작 중…")
         print(f"쿠모니지 재시작 승인: {it.user} {time.strftime('%m-%d %H:%M:%S')}", flush=True)
-        await it.followup.send("-# 수리 담당이 재시작하고, 진단 담당이 Zabbix 새 측정으로 다시 확인합니다 (1~3분).")
+        await it.followup.send("-# 수리팀이 재시작하고, 진단팀이 Zabbix 새 측정으로 다시 확인합니다 (1~3분).")
         report, outcome = await repair.run_and_verify(self.iid, "쿠모니지 재시작", it.user.display_name,
                                                       _restart, health, repair.ask_diagnosis)
         print("쿠모니지 재시작 결과:", outcome, self.iid, flush=True)

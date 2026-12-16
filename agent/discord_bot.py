@@ -7,8 +7,8 @@
 - 예외 하나: 쿠모니지 게임 서버 재시작(kumoniji_restart.py). AI 가 아니라 봇 코드가 버튼을 띄우고, 주인이 눌러야만 한다.
   쿠모니지 백엔드 경보가 오면 분석 뒤에 버튼을 띄우고, 주인이 "쿠모니지 재시작"이라고 써도 띄운다.
 - Sentry 새 오류(12-16, 운영 팀 모드에서만): sentry_watch.py 가 10분마다 보고, 처음 보는 오류면 채널에 알리고 스레드에서
-  코드 담당이 원인과 고칠 안을 적는다. 봇은 아무것도 바꾸지 않는다.
-  AUTOFIX=pr 이고 코드 담당이 '수리 요청: 예' 면 autofix.py 가 Mova 저장소의 GitHub Actions 를 깨워 초안 PR 을 만들게 한다(머지는 사람).
+  코드팀이 원인과 고칠 안을 적는다. 봇은 아무것도 바꾸지 않는다.
+  AUTOFIX=pr 이고 코드팀이 '수리 요청: 예' 면 autofix.py 가 Mova 저장소의 GitHub Actions 를 깨워 초안 PR 을 만들게 한다(머지는 사람).
 - 비용 보호: 10분에 질문 10번, 1시간에 경보 분석 6번, Sentry 오류 분석 3번까지. 한 번에 하나씩만 처리한다.
 
 환경 변수(서버 zabbix/bot.env, git 에 안 올라감):
@@ -16,7 +16,7 @@
   DISCORD_OWNER_ID    내 디스코드 사용자 ID (숫자)
   DISCORD_CHANNEL_ID  경보가 오는 채널 ID (숫자)
   AUTOFIX             pr 이면 수리 PR 요청을 켠다 (GITHUB_DISPATCH_TOKEN 필요, setup_autofix.sh)
-  A2A_MODE            1 이면 운영 팀(team.py: 총괄 + 진단 담당 + 코드 담당)이 답한다. 없으면 지금처럼 에이전트 하나
+  A2A_MODE            1 이면 운영 팀(team.py: 상황실 + 진단팀 + 코드팀)이 답한다. 없으면 지금처럼 에이전트 하나
 """
 import asyncio
 import os
@@ -90,7 +90,7 @@ async def reply(where, question: str, thread_key: str) -> str:
     async with lock:
         async with where.typing():
             try:
-                if A2A:  # 총괄이 담당에게 나눠 맡기고, 누가 일했는지 함께 보인다
+                if A2A:  # 상황실이 담당에게 나눠 맡기고, 누가 일했는지 함께 보인다
                     text, calls, who, incident = await team.handle(question, thread_key, MODEL)
                     used = ", ".join(sorted({n for n, _ in calls})) or "없음"
                     text = f"{text}\n\n-# 담당: {' → '.join(who) or '없음'} · 쓴 도구: {used} · 사건 {incident}"
@@ -133,7 +133,7 @@ async def fetch_errors(args: dict):
 
 
 async def sentry_loop():
-    """Sentry 새 오류 → 채널에 알림 + 스레드에서 코드 담당이 원인과 고칠 안(그림자 모드)."""
+    """Sentry 새 오류 → 채널에 알림 + 스레드에서 코드팀이 원인과 고칠 안(그림자 모드)."""
     while not client.is_closed():
         try:
             for issue, svc, title in await sentry_watch.poll(fetch_errors):
@@ -143,14 +143,14 @@ async def sentry_loop():
                 channel = client.get_channel(CHANNEL)
                 link = sentry_watch.issue_url(issue)
                 head = await channel.send(f"**Sentry 새 오류** ({svc}) `{title[:150]}` · [Sentry에서 원본 보기](<{link}>)\n"
-                                          "-# 코드 담당이 원인과 고칠 안을 적습니다. 봇은 아무것도 바꾸지 않습니다"
+                                          "-# 코드팀이 원인과 고칠 안을 적습니다. 봇은 아무것도 바꾸지 않습니다"
                                           + (" (고칠 오류면 수리 PR 을 요청, 머지는 사람)." if autofix.enabled() else "."))
                 thread = await head.create_thread(name=f"오류 분석: {title[:50]}", auto_archive_duration=1440)
                 iid = incidents.open_incident("sentry", f"Sentry 오류: {title[:80]}", sentry_watch.SERVICE.get(svc), str(thread.id))
                 text = await reply(thread, sentry_watch.question(issue, svc, title), f"discord-{thread.id}")
                 incidents.update(iid, diagnosis=text.split("\n\n-# ")[0][:600])
                 outcome = "analysed"  # 처치가 없다: 분석이 끝나면 사건도 끝
-                # 수리 요청은 총괄 정리본이 아니라 코드 담당 본인의 보고 마지막 줄로만 정한다(정리 모델이 줄을 바꾸거나 지어내지 않게)
+                # 수리 요청은 상황실 정리본이 아니라 코드팀 본인의 보고 마지막 줄로만 정한다(정리 모델이 줄을 바꾸거나 지어내지 않게)
                 inc = re.search(r"사건 (inc-[\w-]+)", text)
                 verdict = team.spoke_body(inc.group(1), "code") if inc else ""
                 why = autofix.decide(svc, verdict)

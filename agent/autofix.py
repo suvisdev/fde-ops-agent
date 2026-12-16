@@ -1,6 +1,6 @@
 """Sentry 오류 → 수리 PR 요청 (12-16, 2단계: PR 까지, 머지는 사람).
 
-코드 담당(그림자 모드)이 원인과 고칠 안을 쓰고 마지막 줄에 '수리 요청: 예/아니요' 를 적는다.
+코드팀(그림자 모드)이 원인과 고칠 안을 쓰고 마지막 줄에 '수리 요청: 예/아니요' 를 적는다.
 '예' 이고 아래 조건이 모두 맞으면, 봇이 Mova 저장소의 GitHub Actions 워크플로(sentry-autofix.yml)를 깨운다.
 그 워크플로가 깨끗한 러너에서 헤드리스 Claude Code 로 고치고 시험을 돌린 뒤 '초안 PR' 을 연다. 머지는 사람만 한다.
 
@@ -35,7 +35,7 @@ def enabled() -> bool:
 
 
 def wants_fix(analysis: str) -> bool:
-    """코드 담당 보고의 '맨 마지막 줄'이 '수리 요청: 예' 인가. 다른 곳(오류 글을 옮겨 적은 부분 등)에 있는 것은 보지 않는다.
+    """코드팀 보고의 '맨 마지막 줄'이 '수리 요청: 예' 인가. 다른 곳(오류 글을 옮겨 적은 부분 등)에 있는 것은 보지 않는다.
     마지막 줄이 수리 요청 줄이 아니면 아니요로 본다(12-16 레드팀: 공격 글을 옮겨 적고 자기 줄을 빠뜨리는 경우 막기)."""
     lines = [x for x in (analysis or "").strip().splitlines() if x.strip()]
     found = ASK.findall(lines[-1]) if lines else []
@@ -97,5 +97,5 @@ def dispatch(issue: str, service: str, title: str, analysis: str) -> tuple[bool,
     return ok, f"https://github.com/{REPO}/actions/workflows/{WORKFLOW}"
 
 
-REASON = {"service": "이 서비스는 아직 수리 요청 대상이 아님", "no_fix": "코드 담당이 고칠 필요 없다고 봄",
+REASON = {"service": "이 서비스는 아직 수리 요청 대상이 아님", "no_fix": "코드팀이 고칠 필요 없다고 봄",
           "limit": f"오늘 수리 요청 한도({PER_DAY}번)를 다 씀"}
