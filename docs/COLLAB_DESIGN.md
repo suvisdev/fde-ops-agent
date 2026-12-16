@@ -226,3 +226,20 @@ Zabbix "Resolved" 알림 → 처치 없이 풀린 사건은 "저절로 풀림"�
 - 그림자 모드: PR, 배포, 재시작 없음. 다음 단계는 "PR 까지, 머지는 사람"(GitHub 쓰기 권한은 사람이 정함). Mova 에서 먼저 보고 쿠모니지는 나중.
 - 평가(13문항, 1회): 에이전트 하나 13/13 · 7.5초, 합친 팀 13/13 · 10.4초. 나눴을 때(12-15) 팀 23/26 · 9.8초.
 
+
+## 14. 수리 PR 요청 (12-16, 2단계 준비, 기본은 꺼짐)
+
+**"수리 방법을 알려 주는 봇"에서 "PR 까지 만드는 봇"으로. 그래도 운영에 나가는 결정(머지)은 사람.**
+
+| 일 | 누가 | 어디서 |
+|---|---|---|
+| 오류 읽기, 원인, 고칠 안, `수리 요청: 예/아니요` | 코드 담당 (LLM) | `bot` |
+| 워크플로 깨우기 | 봇 코드 `agent/autofix.py` (LLM 아님) | `bot` |
+| 고치기, 회귀 시험 더하기, 시험 돌리기 | 헤드리스 Claude Code | Mova 저장소의 GitHub Actions (`sentry-autofix.yml`) |
+| 바뀐 범위 검사, 브랜치, 초안 PR | 워크플로 스크립트 (LLM 아님) | 같은 곳 |
+| 머지 | 사람 | GitHub |
+
+- 깨우는 조건: `AUTOFIX=pr` + 열쇠 있음 + 서비스가 `AUTOFIX_SERVICES`(기본 mova) + 분석 마지막 `수리 요청:` 줄이 `예` + 하루 `AUTOFIX_PER_DAY`(기본 3) 안. 하나라도 아니면 지금처럼 분석만.
+- 봇의 열쇠 `GITHUB_DISPATCH_TOKEN`: suvisdev.cloud 하나, Actions: Read and write 만(워크플로 실행만, 코드 못 씀). `zabbix/setup_autofix.sh` 로 넣고 `off` 로 끈다.
+- 오류 글은 바깥에서 온 자료: 워크플로는 입력을 env 로만 넘기고, Claude 는 git/gh 를 못 쓰고, 금지 경로와 크기 제한을 스크립트가 검사한다. 요청문: `docs/AUTOFIX_WORKFLOW_REQUEST.md`.
+- 사건 결과 `pr_requested`(분석 뒤 수리 PR 요청). 12-29 검토 때 PR 이 맞았는지도 같이 본다.
