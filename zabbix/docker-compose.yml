@@ -40,6 +40,9 @@ services:
   zabbix-server:
     image: zabbix/zabbix-server-pgsql:alpine-7.0-latest
     restart: unless-stopped
+    # 이름 고정: zabbix-agent 가 이 컨테이너의 네트워크(와 호스트 이름)를 같이 쓴다.
+    # 안 정하면 다시 만들 때마다 컨테이너 ID 가 이름이 되어 'System name has changed' 경보가 뜬다.
+    hostname: fde-zabbix
     environment:
       <<: *db-env
       ZBX_CACHESIZE: 32M
