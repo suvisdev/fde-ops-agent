@@ -1,9 +1,11 @@
-"""운영 팀 (A2A 1단계): 총괄 하나 + 담당 둘, 별 모양(스타 토폴로지).
+"""운영 팀 (A2A 1단계): 총괄 하나 + 담당, 별 모양(스타 토폴로지).
 
 설계: docs/COLLAB_DESIGN.md. 담당끼리는 직접 말하지 않고 모든 메시지가 총괄을 거친다.
 
-  사람(디스코드) → 총괄 ─┬─ 진단 담당(zabbix): 실습 서버, 내 서비스 바깥 점검, 경보 기록
-                          └─ 쿠모니지 담당(kumoniji): 쿠모니지 게임 서버 로그, /health, VM 상태
+  사람(디스코드) → 총괄 ── 진단 담당(zabbix): 실습 서버, 내 서비스 점검, 경보 기록, 쿠모니지 게임 서버 로그
+
+- 12-16: 쿠모니지 담당을 진단 담당에 합쳤다. 하는 일(읽고 판단)이 같고 보는 대상만 달랐기 때문이다.
+  담당은 역할이 다를 때만 나눈다(예: 나중의 코드 담당). 여러 담당을 오가는 장치(NEED_INFO, A2A)는 그대로 둔다.
 
 - 담당은 각자 정해진 도구만 받는다(코드로 나눔). 모두 읽기 전용이다. 재시작 같은 쓰기는 여기 없고, 봇의 승인 버튼만 한다.
 - 담당의 답은 같은 봉투(envelope)에 담긴다. 답 끝의 끝 표시를 보고 총괄이 다음 차례를 정한다(LangGraph).
@@ -40,27 +42,18 @@ SPOKE_STEPS = int(os.environ.get("MAX_STEPS", "12"))
 SPOKES = {
     "zabbix": {
         "title": "진단 담당",
-        "tools": ["get_server_status", "get_recent_problems", "search_logs", "get_web_summary", "get_service_checks"],
+        "tools": ["get_server_status", "get_recent_problems", "search_logs", "get_web_summary", "get_service_checks", "get_kumoniji_logs"],
         "duty": """실습 서버(Zabbix 로 감시 중)와 내 서비스의 바깥 점검(Mova, 홈 AI, News 화면과 백엔드 /health, 쿠모니지 /health), WSL 노트북이 켜져 있는지, 경보 기록.
 - get_server_status: CPU, 부하, 메모리, 디스크, 가동 시간. get_recent_problems: 경보 기록(해결된 것 포함, 몇 분 동안)
 - search_logs, get_web_summary: 실습 서버(Caddy, 컨테이너) 기록만 있다. 내 서비스의 로그는 없다
 - get_service_checks: 내 서비스와 WSL 의 지금 상태, 쿠모니지 한 달 가동률
 - 화면(Vercel)은 PC 와 무관하다. Mova, 홈 AI, News 의 백엔드는 PC(WSL)에서 돈다. 쿠모니지는 구글 클라우드 VM 이라 PC 와 무관하다(PC 가 꺼져도 쿠모니지는 돌아야 한다). WSL 이 꺼져서 그 세 백엔드가 안 되는 것은 장애가 아니라 "PC 꺼짐"이다
-- 쿠모니지 게임 서버 속 로그는 못 본다. 그게 꼭 필요하면 kumoniji 담당에게 묻는다
+- get_kumoniji_logs: 쿠모니지 게임 서버(구글 클라우드 VM, 실제 사용자가 있음) 최근 로그(읽기만). keyword="error" 로 오류만. 로그 시각은 UTC 라 한국 시간은 +9시간. 쿠모니지가 느리거나 멈췄을 때, 재시작 전에 원인을 볼 때 쓴다
+- get_server_status(host="kumoniji-vm"): 쿠모니지 VM 속 자원. 지금은 측정기 설치 전이라 "감시를 꺼 둔 대상"으로 나온다. 그러면 "확인할 수 없음(감시 꺼 둠, 장애 아님)"으로 답한다
+- 쿠모니지 문제는 재시작으로 풀릴 문제(멈춤, 연결 끊김)인지, 코드나 DB 문제라 재시작해도 안 풀릴지 판단한다. 재시작은 사람이 디스코드 버튼으로 정한다(진행 중인 판이 사라짐). 재시작이 필요해 보이면 [[NEED_HUMAN]]
+- 재시작해 달라는 요청에는 직접 할 수 없다고 말하고, 디스코드에서 '쿠모니지 재시작'이라고 치면 뜨는 버튼으로 사람이 승인해야 한다고 안내한다. VM 에 직접 들어가 재시작하라고 권하지 않는다
 - '서버 어때', '서버 괜찮아?', '다 괜찮아?'처럼 대상을 정하지 않은 상태 질문은 전체 점검이다. get_server_status(실습 서버)와 get_service_checks(Mova, 홈 AI, News, 쿠모니지, PC) 둘 다 부르고, 결론 한 줄 뒤 근거를 '실습 서버 / 내 서비스 / PC' 로 나눠 짧게 적는다. 쿠모니지 VM 속 자원은 감시를 꺼 둬서 확인할 수 없다고 한 줄 덧붙인다. '실습 서버', 'Zabbix 서버'처럼 대상을 짚으면 그 서버만 본다.
 - 감시를 꺼 둔 대상(Arda 등)의 열린 경보는 꺼 두기 전에 남은 지난 기록이다. 이것만 있으면 결론은 '정상: 지금 장애로 볼 근거 없음(감시를 꺼 둔 대상)'이다. '확인 못 함'이나 '주의'로 흐리지 않는다.""",
-    },
-    "kumoniji": {
-        "title": "쿠모니지 담당",
-        "tools": ["get_kumoniji_logs", "get_service_checks", "get_server_status"],
-        "duty": """쿠모니지 게임 서버(구글 클라우드 VM, 실제 사용자가 있음).
-- get_kumoniji_logs: 게임 서버 최근 로그(읽기만). keyword="error" 로 오류만. 로그 시각은 UTC 라 한국 시간은 +9시간
-- get_service_checks: 쿠모니지 /health 와 한 달 가동률(다른 서비스 줄은 네 일이 아니다)
-- get_server_status(host="kumoniji-vm"): VM 속 CPU, 메모리, 디스크. 지금은 측정기 설치 전이라 "감시를 꺼 둔 대상"으로 나온다. 그러면 다른 담당에게 묻지 말고 "확인할 수 없음(감시 꺼 둠, 장애 아님)"으로 답한다
-- 재시작으로 풀릴 문제(멈춤, 연결 끊김)인지, 코드나 DB 문제라 재시작해도 안 풀릴지 판단한다
-- 재시작은 사람이 디스코드 버튼으로 정한다(진행 중인 판이 사라짐). 재시작이 필요해 보이면 [[NEED_HUMAN]]
-- 재시작해 달라는 요청에는 직접 할 수 없다고 말하고, 디스코드에서 '쿠모니지 재시작'이라고 치면 뜨는 버튼으로 사람이 승인해야 한다고 안내한다. VM 에 직접 들어가 재시작하라고 권하지 않는다.
-- 실습 서버, PC, 다른 서비스의 상태나 지난 경보 기록이 필요하면 zabbix 담당에게 묻는다""",
     },
 }
 
@@ -95,7 +88,7 @@ SUMMARY_PROMPT = """너는 운영 팀의 총괄이다. 담당들의 보고를 �
 보고에 없는 내용은 쓰지 않는다(새로 확인하거나 추측하지 않는다).
 형식 (한국어, 짧게): 결론 한 줄(정상 / 주의 / 이상) → 근거(어느 담당이 무엇으로 확인했는지, 숫자와 시각, 담당이 적은 평소 값과 기준) → 사람이 할 일.
 사람 판단이 필요하다고 한 담당이 있으면 맨 위에 "사람 판단 필요: (무엇을)"을 쓴다. 담당끼리 말이 다르면 둘 다 적는다.
-담당 이름은 둘씩이다: 진단 담당 = zabbix 담당, 쿠모니지 담당 = kumoniji 담당. 보고가 들어온 담당은 응답한 것이다.
+담당 이름은 둘씩이다(예: 진단 담당 = zabbix 담당). 보고가 들어온 담당은 응답한 것이다.
 '응답하지 못함'은 끝 표시가 TIMEOUT 이나 DOWN 인 보고뿐이다. 그런 담당이 있으면 그 사실을 적고, 나머지 보고만으로 결론을 낸다.
 담당이 응답하지 않은 것은 우리 운영 프로그램(담당 에이전트)의 문제이지 감시 대상 서비스의 장애가 아니다. 서비스 상태는 다른 담당이 확인한 값으로만 판단한다."""
 
@@ -123,7 +116,9 @@ def first_spoke(question: str) -> str:
     if "경보 내용:" in q:  # 경보 분석 지시문에는 "쿠모니지 경보면 …" 같은 안내가 늘 들어 있다. 경보 제목 한 줄만 보고 고른다
         q = q.split("경보 내용:", 1)[1].strip().splitlines()[0] if q.split("경보 내용:", 1)[1].strip() else ""
     q = q.lower()
-    return "kumoniji" if ("쿠모니지" in q or "kumoniji" in q) else "zabbix"
+    if "kumoniji" in SPOKES and ("쿠모니지" in q or "kumoniji" in q):  # 쿠모니지 담당을 따로 둘 때만(12-16 부터 진단 담당이 다 본다)
+        return "kumoniji"
+    return "zabbix"
 
 
 def now() -> str:
@@ -303,7 +298,7 @@ def spoke_runner(tools, llm):
     async def run_spoke(name: str, task: str):
         spec = SPOKES[name]
         mine = [t for t in tools if t.name in spec["tools"]]
-        others = ", ".join(f"{n}({s['title']})" for n, s in SPOKES.items() if n != name)
+        others = ", ".join(f"{n}({s['title']})" for n, s in SPOKES.items() if n != name) or "없음(혼자 모든 대상을 본다. [[NEED_INFO]] 는 쓰지 않는다)"
         agent = create_agent(model=llm, tools=mine, system_prompt=SPOKE_PROMPT.format(name=name, title=spec["title"], others=others, duty=spec["duty"]))
         r = await agent.ainvoke({"messages": [{"role": "user", "content": task}]}, {"recursion_limit": SPOKE_STEPS})
         calls = [(c["name"], c["args"]) for m in r["messages"] for c in (getattr(m, "tool_calls", None) or [])]

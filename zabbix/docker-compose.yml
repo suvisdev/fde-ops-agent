@@ -142,14 +142,12 @@ services:
       TZ: KST-9   # 봇이 쓰는 시각을 한국 시간으로 (slim 이미지에 시간대 파일이 없어 POSIX 형식)
       # 운영 팀 모드(bot.env 의 A2A_MODE=1)에서 담당을 A2A 로 부를 주소. 지우면 담당이 봇 안에서 돈다
       A2A_URL_ZABBIX: http://spoke-zabbix:8300/
-      A2A_URL_KUMONIJI: http://spoke-kumoniji:8300/
     volumes:
       - agentdata:/data
       - ./keys:/keys:ro   # 쿠모니지 재시작 전용 열쇠 (setup_kumoniji_restart.sh, git 무시)
     depends_on:
       - mcp
       - spoke-zabbix
-      - spoke-kumoniji
     logging: *syslog-logging
     mem_limit: 320m
 
@@ -168,27 +166,6 @@ services:
       MCP_URL: http://mcp:8000/mcp
       SPOKE_NAME: zabbix
       SPOKE_URL: http://spoke-zabbix:8300/
-      TZ: KST-9
-    depends_on:
-      - mcp
-    logging: *syslog-logging
-    mem_limit: 256m
-
-  # 운영 팀의 담당(A2A 2단계): 각자 따로 뜬 A2A 서버. 포트는 밖으로 열지 않고 봇(총괄)만 부른다.
-  # 봇이 뜰 때 함께 뜬다(depends_on). 쿠모니지 담당은 나중에 VM 으로 옮길 수 있다(봇의 A2A_URL_KUMONIJI 만 바꿈).
-  spoke-kumoniji:
-    build: ../agent
-    image: fde-ops-agent-agent
-    profiles: ["bot"]
-    restart: unless-stopped
-    entrypoint: ["python", "-u", "spoke_server.py"]
-    env_file:
-      - path: agent.env
-        required: false
-    environment:
-      MCP_URL: http://mcp:8000/mcp
-      SPOKE_NAME: kumoniji
-      SPOKE_URL: http://spoke-kumoniji:8300/
       TZ: KST-9
     depends_on:
       - mcp

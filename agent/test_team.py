@@ -11,6 +11,10 @@ os.environ["TEAM_DB"] = os.path.join(tempfile.mkdtemp(), "team.db")
 os.environ["A2A_SPOKE_TIMEOUT"] = "0.5"
 import team  # noqa: E402
 
+PROD = dict(team.SPOKES)  # 운영 구성(12-16 부터 진단 담당 하나)
+# 아래 시험들은 담당이 여럿일 때의 장치(길 고르기, 서로 묻기, A2A)를 본다. 시험용 둘째 담당을 넣는다
+team.SPOKES["kumoniji"] = {"title": "쿠모니지 담당", "tools": ["get_kumoniji_logs"], "duty": "시험용 둘째 담당"}
+
 
 class FakeLLM:
     def __init__(self):
@@ -40,6 +44,21 @@ def go(question, answers, thread="t"):
     llm = FakeLLM()
     final, envs = asyncio.run(team.run(question, thread, run_spoke, llm))
     return final, envs, log, llm
+
+
+class Production(unittest.TestCase):
+    def test_one_diagnosis_spoke_sees_all(self):
+        self.assertEqual(list(PROD), ["zabbix"])
+        self.assertIn("get_kumoniji_logs", PROD["zabbix"]["tools"])
+        self.assertIn("get_service_checks", PROD["zabbix"]["tools"])
+
+    def test_kumoniji_goes_to_diagnosis_when_alone(self):
+        saved = dict(team.SPOKES)
+        try:
+            team.SPOKES.clear(); team.SPOKES.update(PROD)
+            self.assertEqual(team.first_spoke("쿠모니지 괜찮아?"), "zabbix")
+        finally:
+            team.SPOKES.clear(); team.SPOKES.update(saved)
 
 
 class Parse(unittest.TestCase):
