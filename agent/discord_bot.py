@@ -6,13 +6,15 @@
 - 에이전트는 읽기 전용 도구만 쓴다. 디스코드로 무엇을 시켜도 서버를 바꿀 수 없다.
 - 예외 하나: 쿠모니지 게임 서버 재시작(kumoniji_restart.py). AI 가 아니라 봇 코드가 버튼을 띄우고, 주인이 눌러야만 한다.
   쿠모니지 백엔드 경보가 오면 분석 뒤에 버튼을 띄우고, 주인이 "쿠모니지 재시작"이라고 써도 띄운다.
-- 비용 보호: 10분에 질문 10번, 1시간에 경보 분석 6번까지. 한 번에 하나씩만 처리한다.
+- Sentry 새 오류(12-16, 운영 팀 모드에서만): sentry_watch.py 가 10분마다 보고, 처음 보는 오류면 채널에 알리고 스레드에서
+  코드 담당이 원인과 고칠 안을 적는다. 그림자 모드라 아무것도 바꾸지 않는다.
+- 비용 보호: 10분에 질문 10번, 1시간에 경보 분석 6번, Sentry 오류 분석 3번까지. 한 번에 하나씩만 처리한다.
 
 환경 변수(서버 zabbix/bot.env, git 에 안 올라감):
   DISCORD_BOT_TOKEN   봇 토큰 (비밀)
   DISCORD_OWNER_ID    내 디스코드 사용자 ID (숫자)
   DISCORD_CHANNEL_ID  경보가 오는 채널 ID (숫자)
-  A2A_MODE            1 이면 운영 팀(team.py: 총괄 + 진단 담당 + 쿠모니지 담당)이 답한다. 없으면 지금처럼 에이전트 하나
+  A2A_MODE            1 이면 운영 팀(team.py: 총괄 + 진단 담당 + 코드 담당)이 답한다. 없으면 지금처럼 에이전트 하나
 """
 import asyncio
 import os
@@ -23,7 +25,8 @@ import discord
 
 import incidents
 import kumoniji_restart
-from ops_agent import answer
+import sentry_watch
+from ops_agent import answer, load_tools
 
 TOKEN = os.environ.get("DISCORD_BOT_TOKEN", "")
 OWNER = int(os.environ.get("DISCORD_OWNER_ID", "0") or 0)
@@ -46,6 +49,8 @@ PC(WSL) 꺼짐과 실제 장애를 구분하고, 결론 / 근거 / 사람이 할
 lock = asyncio.Lock()
 asked = deque()     # 질문 시각 (10분 창)
 analysed = deque()  # 경보 분석 시각 (1시간 창)
+coded = deque()     # Sentry 오류 분석 시각 (1시간 창)
+watching = False
 
 
 def allowed(q: deque, limit: int, window: int) -> bool:
@@ -111,7 +116,37 @@ client = discord.Client(intents=intents)
 
 @client.event
 async def on_ready():
+    global watching
     print(f"디스코드 봇 접속: {client.user} (주인 {OWNER}, 채널 {CHANNEL})", flush=True)
+    if A2A and not watching:  # 다시 접속해도 하나만 돈다
+        watching = True
+        client.loop.create_task(sentry_loop())
+
+
+async def fetch_errors(args: dict):
+    tool = next(t for t in await load_tools() if t.name == "get_recent_errors")
+    return await tool.ainvoke(args)
+
+
+async def sentry_loop():
+    """Sentry 새 오류 → 채널에 알림 + 스레드에서 코드 담당이 원인과 고칠 안(그림자 모드)."""
+    while not client.is_closed():
+        try:
+            for issue, svc, title in await sentry_watch.poll(fetch_errors):
+                if not allowed(coded, 3, 3600):
+                    print("Sentry 분석 한도 넘음, 건너뜀:", issue, title[:60], flush=True)
+                    continue
+                channel = client.get_channel(CHANNEL)
+                head = await channel.send(f"**Sentry 새 오류** ({svc}) `{title[:150]}`\n"
+                                          "-# 코드 담당이 원인과 고칠 안을 적습니다. 그림자 모드: 아무것도 바꾸지 않습니다.")
+                thread = await head.create_thread(name=f"오류 분석: {title[:50]}", auto_archive_duration=1440)
+                iid = incidents.open_incident("sentry", f"Sentry 오류: {title[:80]}", sentry_watch.SERVICE.get(svc), str(thread.id))
+                text = await reply(thread, sentry_watch.question(issue, svc, title), f"discord-{thread.id}")
+                incidents.update(iid, diagnosis=text.split("\n\n-# ")[0][:600])
+                await thread.send(f"-# 사건 `{iid}` 기록 · Sentry issue {issue}")
+        except Exception as e:  # 지켜보기가 죽어도 봇은 살아 있어야 한다
+            print("Sentry 지켜보기 오류:", repr(e)[:300], flush=True)
+        await asyncio.sleep(sentry_watch.POLL_MIN * 60)
 
 
 @client.event
