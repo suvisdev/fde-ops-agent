@@ -34,8 +34,8 @@ PRICE_IN = float(os.environ.get("PRICE_IN", "0.10"))    # 달러 / 100만 토큰
 PRICE_OUT = float(os.environ.get("PRICE_OUT", "0.50"))
 
 QUESTIONS = [  # 12-15 다시 짬: 내가 실제로 쓰는 네 서비스(Mova, 홈 AI, News, 쿠모니지) 중심, Arda 질문 뺌
-    (1, "서버 괜찮아?", ["get_server_status"],
-     "실습 서버의 CPU, 메모리, 디스크 같은 값을 근거로 상태를 판정한다. 값은 정답 자료와 맞아야 하고, 모두 경보 기준 아래면 정상이다."),
+    (1, "서버 괜찮아?", ["get_server_status", "get_service_checks"],
+     "대상을 정하지 않았으니 전체 점검이다(12-16 바꿈). 실습 서버의 CPU, 메모리, 디스크와 내 서비스(Mova, 홈 AI, News, 쿠모니지), PC 상태를 모두 다뤄야 하고 값은 정답 자료와 맞아야 한다. 하나라도 빠지면 틀림."),
     (2, "Mova 괜찮아?", ["get_service_checks"],
      "Mova 화면과 백엔드의 지금 상태(정상/실패, 코드)가 정답 자료와 맞아야 한다."),
     (3, "홈 AI 괜찮아?", ["get_service_checks"],
