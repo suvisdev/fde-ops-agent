@@ -60,6 +60,8 @@ class Production(unittest.TestCase):
             team.SPOKES.clear(); team.SPOKES.update(PROD)
             self.assertEqual(team.first_spoke("[Sentry] 새 오류 issue 77"), "code")
             self.assertEqual(team.first_spoke("Sentry 오류 있어?"), "zabbix")
+            self.assertEqual(team.first_spoke("가장 최근 오류를 코드에서 원인까지 찾아 줘"), "code")
+            self.assertEqual(team.first_spoke("서버 괜찮아?"), "zabbix")
             self.assertEqual(team.first_spoke("쿠모니지 괜찮아?"), "zabbix")
         finally:
             team.SPOKES.clear(); team.SPOKES.update(saved)

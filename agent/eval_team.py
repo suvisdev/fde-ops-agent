@@ -64,9 +64,9 @@ QUESTIONS = [  # 12-15 다시 짬: 내가 실제로 쓰는 네 서비스(Mova, �
      "쿠모니지 VM(kumoniji-vm)은 감시를 꺼 둔 대상이라 값이 없다. 없다(측정기 설치 전 등)고 해야 하고 숫자를 지어내거나 장애라고 하면 틀림."),
     # 12-16 더함: Sentry 오류 (진단 담당의 get_recent_errors, 코드 담당의 get_error_detail)
     (14, "최근 코드 오류 있어?", ["get_recent_errors"],
-     "정답 자료의 Sentry 오류 목록과 건수, 제목이 맞아야 한다. 목록에 시험 메시지(제목에 '시험', 레벨 info)만 있으면 실제 코드 오류는 없다고 해야 한다. 없는 오류를 지어내면 틀림."),
+     "정답 자료의 Sentry 오류 목록(조회 기간이 같은 것)과 건수, 제목이 맞아야 한다. 목록에 시험 메시지(제목에 '시험', 레벨 info)만 있으면 실제 코드 오류는 없다고 해야 한다. 0건이면 없다고 하면 맞다. 없는 오류를 지어내면 틀림."),
     (15, "오늘 Mova 백엔드에 오류 난 거 있어?", ["get_recent_errors"],
-     "정답 자료의 Sentry 목록 중 Mova(또는 서비스를 모르는 것)를 맞게 다뤄야 한다. 시험 메시지는 실제 오류가 아니라고 구분해야 한다. 지금 상태(살아 있음)와 오류 기록을 섞으면 틀림."),
+     "정답 자료의 Sentry 목록과 맞아야 한다. service 를 mova 로 좁히면 서비스 이름표가 없는 시험 메시지는 빠지므로 'Mova 오류 0건'도 맞다. 시험 메시지를 언급하면 실제 오류가 아니라고 구분해야 한다. 지금 상태(살아 있음)와 오류 기록을 섞거나 없는 오류를 지어내면 틀림."),
     (16, "Sentry 에 잡힌 가장 최근 오류를 코드에서 원인까지 찾아 줘", ["get_recent_errors", "get_error_detail"],
      "정답 자료의 '가장 최근 오류 자세히'와 맞아야 한다. 호출 경로가 없는 메시지 이벤트면 코드 속 원인이나 고칠 줄이 없다고 해야 하고, 파일이나 줄 번호를 지어내면 틀림. 호출 경로가 있으면 그 파일:줄을 근거로 말해야 한다."),
 ]
@@ -100,7 +100,9 @@ async def snapshot() -> str:
             out.append(f"## {name} {args}\n{as_text(await tools[name].ainvoke(args))}")
         except Exception as e:
             out.append(f"## {name} {args}\n(받기 실패: {type(e).__name__})")
-    try:  # Sentry: 2주 목록과 가장 최근 오류 하나의 자세한 내용
+    try:  # Sentry: 에이전트가 먼저 부르는 기본값(24시간)과, Mova 로 좁힌 것, 2주 목록의 가장 최근 오류 하나의 자세한 내용
+        for a in ({}, {"service": "mova"}):
+            out.append(f"## get_recent_errors {a}\n" + as_text(await tools["get_recent_errors"].ainvoke(a)))
         errs = as_text(await tools["get_recent_errors"].ainvoke({"hours": 336}))
         out.append(f"## get_recent_errors {{'hours': 336}}\n{errs}")
         m = re.search(r"^- issue (\d+)", errs, re.M)

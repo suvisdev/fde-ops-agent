@@ -129,8 +129,8 @@ def first_spoke(question: str) -> str:
     if "경보 내용:" in q:  # 경보 분석 지시문에는 "쿠모니지 경보면 …" 같은 안내가 늘 들어 있다. 경보 제목 한 줄만 보고 고른다
         q = q.split("경보 내용:", 1)[1].strip().splitlines()[0] if q.split("경보 내용:", 1)[1].strip() else ""
     q = q.lower()
-    if question.startswith("[Sentry]") and "code" in SPOKES:  # Sentry 새 오류 알림(sentry_watch.py)은 코드 담당부터
-        return "code"
+    if "code" in SPOKES and (question.startswith("[Sentry]") or re.search(r"코드\s*(에서|속|어디)", question)):
+        return "code"  # Sentry 새 오류 알림(sentry_watch.py)과 '코드에서 원인' 질문은 코드 담당부터
     if "kumoniji" in SPOKES and ("쿠모니지" in q or "kumoniji" in q):  # 쿠모니지 담당을 따로 둘 때만(12-16 부터 진단 담당이 다 본다)
         return "kumoniji"
     return "zabbix"
