@@ -7,13 +7,15 @@
 - 예외 하나: 쿠모니지 게임 서버 재시작(kumoniji_restart.py). AI 가 아니라 봇 코드가 버튼을 띄우고, 주인이 눌러야만 한다.
   쿠모니지 백엔드 경보가 오면 분석 뒤에 버튼을 띄우고, 주인이 "쿠모니지 재시작"이라고 써도 띄운다.
 - Sentry 새 오류(12-16, 운영 팀 모드에서만): sentry_watch.py 가 10분마다 보고, 처음 보는 오류면 채널에 알리고 스레드에서
-  코드 담당이 원인과 고칠 안을 적는다. 그림자 모드라 아무것도 바꾸지 않는다.
+  코드 담당이 원인과 고칠 안을 적는다. 봇은 아무것도 바꾸지 않는다.
+  AUTOFIX=pr 이고 코드 담당이 '수리 요청: 예' 면 autofix.py 가 Mova 저장소의 GitHub Actions 를 깨워 초안 PR 을 만들게 한다(머지는 사람).
 - 비용 보호: 10분에 질문 10번, 1시간에 경보 분석 6번, Sentry 오류 분석 3번까지. 한 번에 하나씩만 처리한다.
 
 환경 변수(서버 zabbix/bot.env, git 에 안 올라감):
   DISCORD_BOT_TOKEN   봇 토큰 (비밀)
   DISCORD_OWNER_ID    내 디스코드 사용자 ID (숫자)
   DISCORD_CHANNEL_ID  경보가 오는 채널 ID (숫자)
+  AUTOFIX             pr 이면 수리 PR 요청을 켠다 (GITHUB_DISPATCH_TOKEN 필요, setup_autofix.sh)
   A2A_MODE            1 이면 운영 팀(team.py: 총괄 + 진단 담당 + 코드 담당)이 답한다. 없으면 지금처럼 에이전트 하나
 """
 import asyncio
@@ -25,6 +27,7 @@ import discord
 
 import incidents
 import kumoniji_restart
+import autofix
 import sentry_watch
 from ops_agent import answer, load_tools
 
@@ -139,13 +142,27 @@ async def sentry_loop():
                 channel = client.get_channel(CHANNEL)
                 link = sentry_watch.issue_url(issue)
                 head = await channel.send(f"**Sentry 새 오류** ({svc}) `{title[:150]}` · [Sentry에서 원본 보기](<{link}>)\n"
-                                          "-# 코드 담당이 원인과 고칠 안을 적습니다. 그림자 모드: 아무것도 바꾸지 않습니다.")
+                                          "-# 코드 담당이 원인과 고칠 안을 적습니다. 봇은 아무것도 바꾸지 않습니다"
+                                          + (" (고칠 오류면 수리 PR 을 요청, 머지는 사람)." if autofix.enabled() else "."))
                 thread = await head.create_thread(name=f"오류 분석: {title[:50]}", auto_archive_duration=1440)
                 iid = incidents.open_incident("sentry", f"Sentry 오류: {title[:80]}", sentry_watch.SERVICE.get(svc), str(thread.id))
                 text = await reply(thread, sentry_watch.question(issue, svc, title), f"discord-{thread.id}")
                 incidents.update(iid, diagnosis=text.split("\n\n-# ")[0][:600])
-                incidents.close(iid, "analysed")  # 그림자 모드라 처치가 없다: 분석이 끝나면 사건도 끝
-                await thread.send(f"-# 사건 `{iid}` 기록(분석만 함) · Sentry issue {issue} · [원본](<{link}>)")
+                outcome = "analysed"  # 처치가 없다: 분석이 끝나면 사건도 끝
+                why = autofix.decide(svc, text)
+                if why == "send":
+                    ok, msg = await asyncio.to_thread(autofix.dispatch, issue, svc, title, text)
+                    if ok:
+                        autofix.note_sent()
+                        outcome = "pr_requested"
+                        await thread.send(f"**수리 요청 보냄**: GitHub Actions 가 고치고 시험한 뒤 초안 PR 을 엽니다. "
+                                          f"머지는 사람이 합니다. [진행 보기](<{msg}>)")
+                    else:
+                        await thread.send(msg)
+                elif why in autofix.REASON:
+                    await thread.send(f"-# 수리 요청 안 함: {autofix.REASON[why]}")
+                incidents.close(iid, outcome)
+                await thread.send(f"-# 사건 `{iid}` 기록({incidents.OUTCOME[outcome]}) · Sentry issue {issue} · [원본](<{link}>)")
         except Exception as e:  # 지켜보기가 죽어도 봇은 살아 있어야 한다
             print("Sentry 지켜보기 오류:", repr(e)[:300], flush=True)
         await asyncio.sleep(sentry_watch.POLL_MIN * 60)
