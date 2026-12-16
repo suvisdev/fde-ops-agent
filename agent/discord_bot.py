@@ -137,14 +137,15 @@ async def sentry_loop():
                     print("Sentry 분석 한도 넘음, 건너뜀:", issue, title[:60], flush=True)
                     continue
                 channel = client.get_channel(CHANNEL)
-                head = await channel.send(f"**Sentry 새 오류** ({svc}) `{title[:150]}`\n"
+                link = sentry_watch.issue_url(issue)
+                head = await channel.send(f"**Sentry 새 오류** ({svc}) `{title[:150]}` · [Sentry에서 원본 보기](<{link}>)\n"
                                           "-# 코드 담당이 원인과 고칠 안을 적습니다. 그림자 모드: 아무것도 바꾸지 않습니다.")
                 thread = await head.create_thread(name=f"오류 분석: {title[:50]}", auto_archive_duration=1440)
                 iid = incidents.open_incident("sentry", f"Sentry 오류: {title[:80]}", sentry_watch.SERVICE.get(svc), str(thread.id))
                 text = await reply(thread, sentry_watch.question(issue, svc, title), f"discord-{thread.id}")
                 incidents.update(iid, diagnosis=text.split("\n\n-# ")[0][:600])
                 incidents.close(iid, "analysed")  # 그림자 모드라 처치가 없다: 분석이 끝나면 사건도 끝
-                await thread.send(f"-# 사건 `{iid}` 기록(분석만 함) · Sentry issue {issue}")
+                await thread.send(f"-# 사건 `{iid}` 기록(분석만 함) · Sentry issue {issue} · [원본](<{link}>)")
         except Exception as e:  # 지켜보기가 죽어도 봇은 살아 있어야 한다
             print("Sentry 지켜보기 오류:", repr(e)[:300], flush=True)
         await asyncio.sleep(sentry_watch.POLL_MIN * 60)

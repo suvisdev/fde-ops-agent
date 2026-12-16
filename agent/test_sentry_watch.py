@@ -38,6 +38,11 @@ class Watch(unittest.TestCase):
         self.assertEqual([g[0] for g in got], ["78"])
         self.assertTrue(w.question("78", "news", "KeyError").startswith("[Sentry] 새 오류 issue 78"))
 
+    def test_issue_url(self):
+        self.assertEqual(w.issue_url("168526148"), "https://suvisdev.sentry.io/issues/168526148/")
+        with self.assertRaises(ValueError):  # 숫자가 아닌 값은 주소에 넣지 않는다
+            w.issue_url("../x")
+
 
 if __name__ == "__main__":
     unittest.main()

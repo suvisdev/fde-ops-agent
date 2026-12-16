@@ -18,6 +18,12 @@ WINDOW_MIN = 180  # 이 몇 분 안에 처음 생긴 오류만 본다(봇이 잠
 HEAD = "Sentry 오류 ("
 ROW = re.compile(r"^- issue (\d+) \[([^\]]*)\] (.+?) · ", re.M)
 SERVICE = {"mova": "mova", "news": "news", "home-ai": "home_ai"}
+ORG = os.environ.get("SENTRY_ORG", "suvisdev")
+
+
+def issue_url(issue: str) -> str:
+    """사람이 원본(호출 경로 전체, 요청별 기록)을 보러 갈 Sentry 화면 주소. 로그인은 사람 몫."""
+    return f"https://{ORG}.sentry.io/issues/{int(issue)}/"
 
 
 def text_of(result) -> str:
