@@ -35,8 +35,10 @@ def enabled() -> bool:
 
 
 def wants_fix(analysis: str) -> bool:
-    """분석 글의 마지막 '수리 요청:' 줄이 '예' 인가. 줄이 없으면 아니요로 본다."""
-    found = ASK.findall(analysis or "")
+    """코드 담당 보고의 '맨 마지막 줄'이 '수리 요청: 예' 인가. 다른 곳(오류 글을 옮겨 적은 부분 등)에 있는 것은 보지 않는다.
+    마지막 줄이 수리 요청 줄이 아니면 아니요로 본다(12-16 레드팀: 공격 글을 옮겨 적고 자기 줄을 빠뜨리는 경우 막기)."""
+    lines = [x for x in (analysis or "").strip().splitlines() if x.strip()]
+    found = ASK.findall(lines[-1]) if lines else []
     return bool(found) and found[-1] == "예"
 
 

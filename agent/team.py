@@ -165,6 +165,17 @@ def save_history(thread: str, question: str, answer: str):
         con.execute("INSERT INTO history VALUES (?,?,?,?)", (thread, time.time(), question, answer))
 
 
+def spoke_body(incident_id: str, name: str) -> str:
+    """사건에서 그 담당이 마지막으로 보낸 보고 본문(총괄 정리 전 원본). 수리 요청 판단은 정리본이 아니라 이것으로 한다."""
+    with _db() as con:
+        rows = con.execute("SELECT body FROM envelopes WHERE incident_id=? ORDER BY turn DESC", (incident_id,)).fetchall()
+    for (b,) in rows:
+        env = json.loads(b)
+        if env.get("from") == name:
+            return env.get("body", "")
+    return ""
+
+
 def show(incident_id: str):
     with _db() as con:
         rows = con.execute("SELECT body FROM envelopes WHERE incident_id=? ORDER BY turn", (incident_id,)).fetchall()

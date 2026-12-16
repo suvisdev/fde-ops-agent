@@ -20,6 +20,7 @@
 """
 import asyncio
 import os
+import re
 import time
 from collections import deque
 
@@ -149,9 +150,12 @@ async def sentry_loop():
                 text = await reply(thread, sentry_watch.question(issue, svc, title), f"discord-{thread.id}")
                 incidents.update(iid, diagnosis=text.split("\n\n-# ")[0][:600])
                 outcome = "analysed"  # 처치가 없다: 분석이 끝나면 사건도 끝
-                why = autofix.decide(svc, text)
+                # 수리 요청은 총괄 정리본이 아니라 코드 담당 본인의 보고 마지막 줄로만 정한다(정리 모델이 줄을 바꾸거나 지어내지 않게)
+                inc = re.search(r"사건 (inc-[\w-]+)", text)
+                verdict = team.spoke_body(inc.group(1), "code") if inc else ""
+                why = autofix.decide(svc, verdict)
                 if why == "send":
-                    ok, msg = await asyncio.to_thread(autofix.dispatch, issue, svc, title, text)
+                    ok, msg = await asyncio.to_thread(autofix.dispatch, issue, svc, title, verdict)
                     if ok:
                         autofix.note_sent()
                         outcome = "pr_requested"
