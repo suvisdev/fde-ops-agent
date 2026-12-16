@@ -106,7 +106,8 @@ SUMMARY_PROMPT = """너는 운영 팀의 상황실이다. 담당들의 보고를
 '응답하지 못함'은 끝 표시가 TIMEOUT 이나 DOWN 인 보고뿐이다. 그런 담당이 있으면 그 사실을 적고, 나머지 보고만으로 결론을 낸다.
 담당이 응답하지 않은 것은 우리 운영 프로그램(담당 에이전트)의 문제이지 감시 대상 서비스의 장애가 아니다. 서비스 상태는 다른 담당이 확인한 값으로만 판단한다."""
 
-MARK = re.compile(r"\[\[\s*(DONE|NEED_HUMAN|NO_REPLY|END|NEED_INFO\s*:\s*[A-Za-z_]+)\s*\]\]")
+# 담당이 [[NEED_INFO:zabbix(진단팀)]] 처럼 괄호로 부서 이름을 붙여도 알아본다(12-16 점검팀 시험에서 발견)
+MARK = re.compile(r"\[\[\s*(DONE|NEED_HUMAN|NO_REPLY|END|NEED_INFO\s*:\s*[A-Za-z_]+)\s*(?:\([^)\]]*\))?\s*\]\]")
 ASK = re.compile(r"^\s*질문\s*[:：]\s*(.+?)\s*$", re.M)
 
 

@@ -82,6 +82,8 @@ class Parse(unittest.TestCase):
         self.assertEqual(team.parse("결론: 이상\n질문: PC 켜져 있어?\n[[NEED_INFO:Zabbix]]"),
                          ("결론: 이상", "NEED_INFO:zabbix", "PC 켜져 있어?"))
         self.assertEqual(team.parse("끝 표시를 잊음")[1], "DONE")
+        # 부서 이름을 괄호로 붙여도 알아본다 (12-16 점검팀 시험에서 발견)
+        self.assertEqual(team.parse("질문: 지금 Redis 상태?\n[[NEED_INFO:zabbix(진단팀)]]\n\n수리 요청: 아니요"), ("수리 요청: 아니요", "NEED_INFO:zabbix", "지금 Redis 상태?"))
         self.assertEqual(team.parse("재시작 필요\n[[NEED_HUMAN]]")[1], "NEED_HUMAN")
 
     def test_first_spoke(self):
