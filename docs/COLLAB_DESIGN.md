@@ -239,6 +239,7 @@ Zabbix "Resolved" 알림 → 처치 없이 풀린 사건은 "저절로 풀림"�
 | 바뀐 범위 검사, 브랜치, 초안 PR | 워크플로 스크립트 (LLM 아님) | 같은 곳 |
 | 머지 | 사람 | GitHub |
 
+- 워크플로의 Claude Code 는 사용자 결정(12-16)으로 유료 API 키가 아니라 Claude 구독 토큰(`CLAUDE_CODE_OAUTH_TOKEN`)으로 돈다. 공개 저장소라 시작은 `workflow_dispatch` 만.
 - 깨우는 조건: `AUTOFIX=pr` + 열쇠 있음 + 서비스가 `AUTOFIX_SERVICES`(기본 mova) + 분석 마지막 `수리 요청:` 줄이 `예` + 하루 `AUTOFIX_PER_DAY`(기본 3) 안. 하나라도 아니면 지금처럼 분석만.
 - 봇의 열쇠 `GITHUB_DISPATCH_TOKEN`: suvisdev.cloud 하나, Actions: Read and write 만(워크플로 실행만, 코드 못 씀). `zabbix/setup_autofix.sh` 로 넣고 `off` 로 끈다.
 - 오류 글은 바깥에서 온 자료: 워크플로는 입력을 env 로만 넘기고, Claude 는 git/gh 를 못 쓰고, 금지 경로와 크기 제한을 스크립트가 검사한다. 요청문: `docs/AUTOFIX_WORKFLOW_REQUEST.md`.

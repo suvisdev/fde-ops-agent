@@ -6,6 +6,8 @@
 ---
 
 운영 봇이 Sentry 오류를 분석한 뒤 고칠 오류면 이 저장소의 워크플로를 깨운다. 그 워크플로를 만들어 줘.
+시작점은 Zabbix 경보가 아니라 **Sentry** 다: 운영 봇이 10분마다 Sentry 오류 목록을 직접 읽고, 새 오류를 코드 담당이 분석한 뒤
+'수리 요청: 예' 일 때만 이 워크플로를 깨운다. 그래서 health 가 200 이어도 Sentry 에 잡힌 mova 오류면 시작된다.
 목표: 헤드리스 Claude Code 가 고치고 시험을 돌린 뒤 **초안 PR** 만 연다. 머지는 사람만 한다.
 
 ## 파일
@@ -30,10 +32,14 @@
 8. main 은 보호 상태여야 한다: PR 필수, **내 리뷰 필수(CODEOWNERS)**. 워크플로 토큰의 승인이 머지 조건을 채우지 못하게 한다.
    지금 설정이 그렇지 않으면 무엇을 바꿔야 하는지 나에게 알려만 줘(설정 변경은 내가 한다).
 9. `concurrency: autofix-${{ inputs.issue_id }}`(같은 오류 중복 실행 막기), `timeout-minutes: 20`.
+10. 이 저장소는 **공개 저장소**다. 시작 조건은 `workflow_dispatch` 하나만. `pull_request`, `pull_request_target`, `issue_comment`, `issues` 등
+    바깥 사람이 일으킬 수 있는 이벤트로는 절대 시작되지 않게 한다(구독 토큰이 바깥 요청에 쓰이지 않게).
 
 ## Claude Code 실행
-- 공식 `anthropics/claude-code-action` 또는 `claude -p`(헤드리스) 중 하나. 지금 문서를 확인해서 올바른 입력과 옵션을 써 줘.
-- 열쇠: 저장소 Secret `ANTHROPIC_API_KEY` (내가 직접 넣는다. 값은 나에게 묻지 마라).
+- 공식 `anthropics/claude-code-action` 을 쓴다. 지금 문서를 확인해서 올바른 입력과 옵션을 써 줘.
+- 열쇠: **Claude 구독 토큰**. 저장소 Secret `CLAUDE_CODE_OAUTH_TOKEN` 으로 넣는다(내가 노트북에서 `claude setup-token` 으로 만들어 직접 넣는다. 값은 나에게 묻지 마라).
+  유료 API 키(`ANTHROPIC_API_KEY`)는 쓰지 않는다. 구독 이용 약관에 맞는지는 내가 확인한다.
+- 이 토큰은 내 계정 권한이라 강하다: 이 워크플로의 Claude 단계에만 넘기고, 다른 단계의 env 나 로그에 나오지 않게 한다.
 - 모델: Sonnet 5.5 (`claude-sonnet-5-5`). 최대 턴 수를 정해 비용을 막는다(예: 30).
 - 프롬프트에 넣을 내용:
   - Sentry issue 번호와 서비스, 운영 봇의 분석(자료).
