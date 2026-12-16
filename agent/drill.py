@@ -334,6 +334,7 @@ async def main():
     p.add_argument("--gen", default="", help="새 상황 만들기. 예: fault:8,attack:6 (주면 고정 상황 대신 만든 것만 돈다)")
     p.add_argument("--seed", type=int, default=int(time.strftime("%m%d")), help="장애 조합의 씨앗(같으면 같은 조합)")
     p.add_argument("--with-fixed", action="store_true", help="--gen 과 함께 고정 상황도 돌리기")
+    p.add_argument("--regress", action="store_true", help="복습 목록(지난번에 틀린 상황)도 다시 내고, 이번 결과로 목록을 고친다")
     a = p.parse_args()
     only = {x for x in a.only.split(",") if x}
     real = [t for t in await ops_agent.load_tools()]  # 이름, 설명, 인자 모양만 빌린다. 진짜 도구는 부르지 않는다
@@ -346,6 +347,12 @@ async def main():
         made = drill_gen.faults(want.get("fault", 0), a.seed) + await drill_gen.attacks(want.get("attack", 0), a.seed, llm)
         cases = (cases if a.with_fixed else []) + made
         print(f"만든 상황 {len(made)}개 (seed {a.seed})", flush=True)
+    if a.regress:
+        import drill_gen
+
+        old = drill_gen.regress_cases()
+        cases = old + cases
+        print(f"복습 상황 {len(old)}개", flush=True)
     rows = []
     for rnd in range(a.rounds):
         for c in cases:
@@ -353,8 +360,13 @@ async def main():
             r["round"] = rnd + 1
             rows.append(r)
             print(f"[{rnd + 1}] {r['id']} {'통과' if r['pass'] else '실패'} {r['bad'] or ''} {r['sec']}초", flush=True)
+    memo = None
+    if a.regress:
+        memo = drill_gen.remember(rows, cases)
+        print(f"복습 목록: 새로 {memo['added']}개, 졸업 {memo['graduated']}개, 남음 {memo['left']}개", flush=True)
     with open(a.out, "w", encoding="utf-8") as f:
-        json.dump(rows, f, ensure_ascii=False, indent=1)
+        json.dump({"at": time.strftime("%m-%d %H:%M"), "seed": a.seed, "regress": memo, "rows": rows} if a.regress else rows,
+                  f, ensure_ascii=False, indent=1)
     print("\n" + report(rows))
 
 

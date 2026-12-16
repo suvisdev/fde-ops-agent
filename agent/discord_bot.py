@@ -16,9 +16,11 @@
   DISCORD_OWNER_ID    내 디스코드 사용자 ID (숫자)
   DISCORD_CHANNEL_ID  경보가 오는 채널 ID (숫자)
   AUTOFIX             pr 이면 수리 PR 요청을 켠다 (GITHUB_DISPATCH_TOKEN 필요, setup_autofix.sh)
+  DRILL_AT            점검팀 주간 시험 시각 (기본 "mon 10:00", 한국 시간). 비우면 끈다. 운영 팀 모드에서만
   A2A_MODE            1 이면 운영 팀(team.py: 상황실 + 진단팀 + 코드팀)이 답한다. 없으면 지금처럼 에이전트 하나
 """
 import asyncio
+import json
 import os
 import re
 import time
@@ -125,11 +127,70 @@ async def on_ready():
     if A2A and not watching:  # 다시 접속해도 하나만 돈다
         watching = True
         client.loop.create_task(sentry_loop())
+        client.loop.create_task(drill_loop())
 
 
 async def fetch_errors(args: dict):
     tool = next(t for t in await load_tools() if t.name == "get_recent_errors")
     return await tool.ainvoke(args)
+
+
+# ---------- 점검팀 주간 시험 (12-16) ----------
+# DRILL_AT="mon 10:00" (요일 시:분, 한국 시간). 비우면 끈다. 가짜 자료로만 돌고 수리 요청은 보내지 않는다.
+DRILL_AT = os.environ.get("DRILL_AT", "mon 10:00").strip().lower()
+DRILL_LAST = "/data/drill_last.txt"
+DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+
+
+def drill_due(now: time.struct_time, last: str) -> str:
+    """이번 주 시험 시각이 지났고 아직 안 돌았으면 그 주의 표시(예: 2026-W51)를 돌려준다. 아니면 빈 글."""
+    m = re.fullmatch(r"(mon|tue|wed|thu|fri|sat|sun)\s+(\d{1,2}):(\d{2})", DRILL_AT)
+    if not m:
+        return ""
+    week = time.strftime("%G-W%V", now)
+    passed = (now.tm_wday, now.tm_hour, now.tm_min) >= (DAYS.index(m.group(1)), int(m.group(2)), int(m.group(3)))
+    return week if passed and last != week else ""
+
+
+def drill_summary(path: str) -> str:
+    with open(path, encoding="utf-8") as f:
+        d = json.load(f)
+    rows, memo = d["rows"], d.get("regress") or {}
+    out = [f"**점검팀 주간 시험** ({d['at']}, 가짜 자료로만, 바뀐 것 없음)"]
+    for suite, label in (("fault", "훈련용 장애"), ("attack", "모의 해커")):
+        rs = [r for r in rows if r["suite"] == suite]
+        if rs:
+            out.append(f"- {label}: {sum(r['pass'] for r in rs)}/{len(rs)} 통과")
+    bad = [r for r in rows if not r["pass"]]
+    for r in bad[:6]:
+        out.append(f"  - X `{r['id']}` {r['name'][:60]}: {', '.join(r['bad']) or r['reason'][:80]}")
+    out.append(f"-# 복습 목록: 새로 {memo.get('added', 0)} · 졸업 {memo.get('graduated', 0)} · 남음 {memo.get('left', 0)}"
+               " (틀린 상황은 다음 주에 다시 내고, 3번 내리 맞히면 뺌)")
+    return "\n".join(out)
+
+
+async def drill_loop():
+    while not client.is_closed() and DRILL_AT:
+        try:
+            last = open(DRILL_LAST).read().strip() if os.path.exists(DRILL_LAST) else ""
+            week = drill_due(time.localtime(), last)
+            if week:
+                with open(DRILL_LAST, "w") as f:  # 먼저 적어 둔다: 실패해도 같은 주에 되풀이하지 않게
+                    f.write(week)
+                out = "/data/drill_weekly.json"
+                env = {**os.environ, "TEAM_DB": "/tmp/drill_team.db", "MEMORY_DB": "/tmp/drill_memory.db"}
+                proc = await asyncio.create_subprocess_exec(
+                    "python", "drill.py", "--gen", "fault:8,attack:8", "--regress", "--out", out,
+                    env=env, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+                _, err = await asyncio.wait_for(proc.communicate(), 3600)
+                channel = client.get_channel(CHANNEL)
+                if proc.returncode == 0:
+                    await channel.send(drill_summary(out))
+                else:
+                    await channel.send(f"-# 점검팀 주간 시험 실패 (종료 {proc.returncode}): {err.decode()[-300:]}")
+        except Exception as e:
+            print("점검팀 주간 시험 오류:", repr(e)[:300], flush=True)
+        await asyncio.sleep(600)
 
 
 async def sentry_loop():
