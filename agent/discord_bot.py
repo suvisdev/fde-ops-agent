@@ -198,8 +198,9 @@ async def sentry_loop():
     while not client.is_closed():
         try:
             for issue, svc, title in await sentry_watch.poll(fetch_errors):
-                if not allowed(coded, 3, 3600):
-                    print("Sentry 분석 한도 넘음, 건너뜀:", issue, title[:60], flush=True)
+                if not allowed(coded, 3, 3600):  # 버리지 않고 미룬다: 다음 확인(POLL_MIN 분 뒤) 때 다시 받는다
+                    sentry_watch.unsee(issue)
+                    print("Sentry 분석 한도 넘음, 다음으로 미룸:", issue, title[:60], flush=True)
                     continue
                 channel = client.get_channel(CHANNEL)
                 link = sentry_watch.issue_url(issue)
@@ -213,9 +214,13 @@ async def sentry_loop():
                 outcome = "analysed"  # 처치가 없다: 분석이 끝나면 사건도 끝
                 # 수리 요청은 상황실 정리본이 아니라 코드팀 본인의 보고 마지막 줄로만 정한다(정리 모델이 줄을 바꾸거나 지어내지 않게)
                 inc = re.search(r"사건 (inc-[\w-]+)", text)
-                verdict = team.spoke_body(inc.group(1), "code") if inc else ""
+                env = team.spoke_env(inc.group(1), "code") if inc else {}
+                verdict = env.get("body", "")
                 why = autofix.decide(svc, verdict)
-                if why == "send":
+                if env.get("marker") in ("TIMEOUT", "DOWN") or not env:  # 코드팀이 답을 못 냄: '고칠 필요 없음'으로 적지 않는다
+                    outcome = "analysis_failed"
+                    await thread.send("-# 코드팀 분석 실패: 수리 요청 안 함. Sentry 원본을 사람이 확인해 주세요")
+                elif why == "send":
                     ok, msg = await asyncio.to_thread(autofix.dispatch, issue, svc, title, verdict)
                     if ok:
                         autofix.note_sent()
@@ -252,8 +257,13 @@ async def on_message(msg: discord.Message):
             return
         symptom = incidents.symptom_of(title)
         iid = incidents.open_incident("alert", symptom)
-        if not allowed(analysed, 6, 3600):
+        if not allowed(analysed, 6, 3600):  # 새 알림은 보내지 않고, 경보 글에 표시만 남긴다
             print("경보 분석 한도 넘음, 건너뜀:", title, iid, flush=True)
+            incidents.update(iid, diagnosis="AI 분석 한도(시간당 6건)를 넘어 분석하지 않음. 경보 원문만 있음")
+            try:
+                await msg.add_reaction("⏸️")
+            except Exception:
+                pass
             return
         alert = f"{title}\n{msg.embeds[0].description or ''}"
         past = incidents.past_text(incidents.service_of(symptom), symptom, exclude=iid)

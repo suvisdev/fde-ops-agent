@@ -79,21 +79,26 @@ def make_app(name: str, run_task):
         from langchain_core.callbacks import get_usage_metadata_callback
 
         async with busy:
+            audit = {}
+            tok = team.AUDIT.set(audit)  # 도구 결과 요약을 받아 상황실 감사 기록으로 돌려준다
             with get_usage_metadata_callback() as cb:  # 이 일에 쓴 모델 토큰(상황실이 비용을 합산하도록 돌려준다)
                 try:
                     answer, calls = await run_task(text)
                     state, parts = "completed", [{"kind": "text", "text": answer}]
                 except Exception as e:  # 담당 안의 실패는 Task 상태로 알린다(상황실이 "응답 실패"로 적는다)
                     state, parts, calls = "failed", [{"kind": "text", "text": f"담당 안에서 실패: {type(e).__name__}"}], []
+                finally:
+                    team.AUDIT.reset(tok)
             usage = {m: {"input_tokens": u.get("input_tokens", 0), "output_tokens": u.get("output_tokens", 0)} for m, u in cb.usage_metadata.items()}
         task = {
             "kind": "task", "id": str(uuid.uuid4()), "contextId": ctx,
             "status": {"state": state, "timestamp": dt.datetime.now(dt.timezone.utc).isoformat()},
             "artifacts": [{
                 "artifactId": str(uuid.uuid4()), "name": "diagnosis",
-                "parts": parts + [{"kind": "data", "data": {"evidence": [{"tool": n, "args": a} for n, a in calls]}}],
+                "parts": parts + [{"kind": "data", "data": {"evidence": audit.get("evidence") if len(audit.get("evidence") or []) == len(calls)
+                                                              else [{"tool": n, "args": a} for n, a in calls]}}],
             }],
-            "metadata": {"spoke": name, "usage": usage},
+            "metadata": {"spoke": name, "usage": usage, "prompt_sha": audit.get("prompt_sha", "")},
         }
         return JSONResponse({"jsonrpc": "2.0", "id": rid, "result": task})
 

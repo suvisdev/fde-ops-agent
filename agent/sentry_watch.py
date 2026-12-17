@@ -70,6 +70,13 @@ def pick_new(rows, path: str = SEEN_FILE):
     return [] if first else new
 
 
+def unsee(issue: str, path: str = SEEN_FILE):
+    """'본 것'에서 뺀다. 분석 한도에 걸린 오류를 버리지 않고 다음 확인 때 다시 받게 한다(처음 생긴 지 WINDOW_MIN 분 안이면)."""
+    seen = load_seen(path)
+    if seen and issue in seen:
+        save_seen(seen - {issue}, path)
+
+
 def question(issue: str, service: str, title: str) -> str:
     return (f"[Sentry] 새 오류 issue {issue} ({service}): {title}\n"
             "이 오류의 원인을 코드에서 찾고 고칠 안을 써 줘. 너는 아무것도 바꾸지 않는다. 마지막 줄에 수리 요청 예/아니요.")

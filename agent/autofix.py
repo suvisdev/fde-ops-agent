@@ -42,6 +42,12 @@ def wants_fix(analysis: str) -> bool:
     return bool(found) and found[-1] == "예"
 
 
+def has_verdict(analysis: str) -> bool:
+    """마지막 줄이 '수리 요청: 예/아니요' 줄인가. 없으면 코드팀이 판단을 끝내지 못한 것이다."""
+    lines = [x for x in (analysis or "").strip().splitlines() if x.strip()]
+    return bool(lines) and bool(ASK.findall(lines[-1]))
+
+
 def _load(path: str):
     try:
         with open(path, encoding="utf-8") as f:
@@ -68,6 +74,8 @@ def decide(service: str, analysis: str, path: str = LOG) -> str:
         return "off"
     if service not in SERVICES:
         return "service"
+    if not has_verdict(analysis):
+        return "no_verdict"
     if not wants_fix(analysis):
         return "no_fix"
     if not under_limit(path):
@@ -98,4 +106,5 @@ def dispatch(issue: str, service: str, title: str, analysis: str) -> tuple[bool,
 
 
 REASON = {"service": "이 서비스는 아직 수리 요청 대상이 아님", "no_fix": "코드팀이 고칠 필요 없다고 봄",
+          "no_verdict": "코드팀 보고 끝에 수리 요청 줄이 없음(판단을 끝내지 못함)",
           "limit": f"오늘 수리 요청 한도({PER_DAY}번)를 다 씀"}

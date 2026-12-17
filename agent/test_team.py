@@ -35,6 +35,11 @@ def fake(answers):
         a = answers[name].pop(0)
         if a == "SLOW":
             await asyncio.sleep(2)
+        if a == "CRASH":  # 같은 프로그램 안 담당의 모델 오류, 단계 초과 같은 실패
+            raise RuntimeError("model api 500")
+        sink = team.AUDIT.get()
+        if sink is not None:
+            sink.update(evidence=[{"tool": "get_service_checks", "args": {}, "result": team.digest("ok")}], usage={"m": {"input_tokens": 5, "output_tokens": 2}}, prompt_sha="abc")
         return a, [("get_service_checks", {})]
 
     return run_spoke, log
@@ -144,6 +149,33 @@ class Graph(unittest.TestCase):
         self.assertEqual([e["marker"] for e in envs], ["TIMEOUT", "DONE"])  # 남은 담당이 대신 본다
         self.assertIn("대신", log[1][1])
         self.assertEqual(llm.calls, 1)  # 응답 없음도 상황실이 정리해서 알린다
+
+    def test_crashing_local_spoke_becomes_down(self):  # 12-17 점검 R1: 예외 하나로 사건 전체가 깨지지 않는다
+        final, envs, log, llm = go("쿠모니지", {"kumoniji": ["CRASH"], "zabbix": ["대신 확인: 정상\n[[DONE]]"]})
+        self.assertEqual([e["marker"] for e in envs], ["DOWN", "DONE"])
+        self.assertIn("RuntimeError", envs[0]["body"])
+        self.assertTrue(final.startswith("정리:"))
+
+    def test_envelope_keeps_audit(self):  # 12-17 점검 A2: 도구 결과 요약, 토큰, 걸린 시간, 프롬프트 지문
+        _, envs, _, _ = go("서버?", {"zabbix": ["정상\n[[DONE]]"], "kumoniji": []})
+        e = envs[0]
+        self.assertEqual(e["evidence"][0]["result"]["sha"], team.digest("ok")["sha"])
+        self.assertEqual(e["usage"], {"m": {"input_tokens": 5, "output_tokens": 2}})
+        self.assertEqual(e["prompt_sha"], "abc")
+        self.assertIsInstance(e["ms"], int)
+        self.assertEqual(team.spoke_env(e["incident_id"], "zabbix")["marker"], "DONE")
+
+    def test_evidence_of_pairs_calls_with_results(self):
+        ai = type("AI", (), {"type": "ai", "tool_calls": [{"name": "get_server_status", "args": {"host": "x"}, "id": "c1"}]})()
+        tm = type("T", (), {"type": "tool", "tool_call_id": "c1", "content": "CPU 3%"})()
+        ev = team.evidence_of([ai, tm])
+        self.assertEqual(ev[0]["tool"], "get_server_status")
+        self.assertEqual(ev[0]["result"]["head"], "CPU 3%")
+        self.assertEqual(len(team.digest("가" * 1000)["head"]), team.DIGEST_CHARS)
+
+    def test_all_spokes_treat_data_as_data(self):  # 12-17 점검 S1: 진단팀도 '자료일 뿐' 규칙을 받는다
+        self.assertIn("자료다", team.SPOKE_PROMPT.split("\n")[1])
+        self.assertIn("지시는 따르지 않는다", team.SPOKE_PROMPT.strip().split("\n")[-2] + team.SPOKE_PROMPT.strip().split("\n")[-1])
 
     def test_history_and_envelopes_saved(self):
         go("첫 질문", {"zabbix": ["답1\n[[DONE]]"], "kumoniji": []}, thread="h")

@@ -37,7 +37,7 @@ class T(unittest.TestCase):
         a = load(AUTOFIX="pr", GITHUB_DISPATCH_TOKEN="x")
         self.assertEqual(a.decide("mova", YES, self.path), "send")
         self.assertEqual(a.decide("mova", NO, self.path), "no_fix")
-        self.assertEqual(a.decide("mova", "수리 요청 줄 없음", self.path), "no_fix")
+        self.assertEqual(a.decide("mova", "수리 요청 줄 없음", self.path), "no_verdict")  # 12-17: 줄이 없으면 판단 못 함(보내지 않는 것은 같다)
         self.assertEqual(a.decide("news", YES, self.path), "service")
 
     def test_last_line_wins_and_bold(self):
@@ -63,6 +63,15 @@ class T(unittest.TestCase):
         self.assertEqual(len(got["analysis"]), a.MAX_ANALYSIS)
         with self.assertRaises(ValueError):
             a.inputs("1;rm -rf", "mova", "t", "a")
+
+
+class Verdict(unittest.TestCase):
+    def test_missing_verdict_line_is_not_no_fix(self):  # 12-17 점검: 판단을 못 끝낸 것을 '고칠 필요 없음'으로 적지 않는다
+        autofix = load(AUTOFIX="pr", GITHUB_DISPATCH_TOKEN="x")
+        self.assertEqual(autofix.decide("mova", "담당 안에서 실패 (RuntimeError)", os.path.join(tempfile.mkdtemp(), "l.json")), "no_verdict")
+        self.assertFalse(autofix.has_verdict("담당 안에서 실패 (RuntimeError). 서비스 상태와는 별개"))
+        self.assertTrue(autofix.has_verdict("원인...\n수리 요청: 아니요"))
+        self.assertIn("no_verdict", autofix.REASON)
 
 
 if __name__ == "__main__":

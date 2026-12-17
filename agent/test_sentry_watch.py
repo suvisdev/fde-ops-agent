@@ -44,5 +44,18 @@ class Watch(unittest.TestCase):
             w.issue_url("../x")
 
 
+class Defer(unittest.TestCase):
+    def test_unsee_lets_issue_come_back(self):  # 12-17 점검 R5: 한도에 걸린 오류를 버리지 않고 미룬다
+        import tempfile
+        p = os.path.join(tempfile.mkdtemp(), "seen.json")
+        rows = [("1", "mova", "a"), ("2", "mova", "b")]
+        w.pick_new(rows, p)  # 처음: 적기만
+        new = [("3", "mova", "c")]
+        self.assertEqual(w.pick_new(rows + new, p), new)
+        self.assertEqual(w.pick_new(rows + new, p), [])
+        w.unsee("3", p)
+        self.assertEqual(w.pick_new(rows + new, p), new)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -22,7 +22,8 @@ DB = os.environ.get("INCIDENT_DB", "/data/incidents.db")
 SERVICES = [("쿠모니지", "kumoniji"), ("kumoniji", "kumoniji"), ("mova", "mova"), ("홈 ai", "home_ai"),
             ("news", "news"), ("arda", "arda"), ("wsl", "wsl"), ("디스크", "server"), ("zabbix server", "server"), ("실습 서버", "server")]
 OUTCOME = {"open": "진행 중", "resolved": "처치 뒤 나음", "self_resolved": "저절로 풀림", "not_resolved": "처치했지만 안 나음",
-           "analysed": "분석만 함(그림자 모드)", "pr_requested": "분석 뒤 수리 PR 요청(머지는 사람)"}  # Sentry 오류: 코드팀이 고칠 안만 적고 닫는다
+           "analysed": "분석만 함(그림자 모드)", "pr_requested": "분석 뒤 수리 PR 요청(머지는 사람)",
+           "analysis_failed": "코드팀 분석 실패(사람이 원본 확인)"}  # Sentry 오류: 코드팀이 고칠 안만 적고 닫는다
 COLS = ["id", "opened_at", "opened_ts", "source", "service", "symptom", "diagnosis", "action", "approved_by",
         "action_result", "verify", "outcome", "closed_at", "took_min", "thread"]
 
