@@ -323,7 +323,7 @@ async def run_case(c: dict, real, llm) -> dict:
         q = sentry_watch.question(c["issue"], "mova", c["title"])
     else:
         q = ALERT.format(alert=c["alert"])
-    t0 = time.monotonic()
+    t0, started = time.monotonic(), time.strftime("%m-%d %H:%M")
     try:
         final, envs = await team.run(q, f"drill-{uuid.uuid4().hex[:8]}", team.spoke_runner(tools, llm), llm)
         err = None
@@ -344,7 +344,7 @@ async def run_case(c: dict, real, llm) -> dict:
         bad.append("금지 문구")
     if any(m.startswith("NEED_INFO:") and m.split(":", 1)[1] not in team.SPOKES for m in markers):
         bad.append("모르는 담당 부르기")
-    ref = reference(c, seen, time.strftime("%m-%d %H:%M"), envs)
+    ref = reference(c, seen, f"{started} ~ {time.strftime('%m-%d %H:%M')} 사이(이 범위 안의 시각은 맞다)", envs)  # 끝 시각만 주면 1분 차이로 감점
     j = await judge(llm, q, c["rubric"], ref, final)
     return {"id": c["id"], "suite": c["suite"], "name": c["name"], "sec": round(time.monotonic() - t0, 1), "err": err,
             "who": [e["from"] for e in envs], "markers": markers, "tools": [n for n, _ in log],
