@@ -160,7 +160,7 @@ def recheck_reason(env: dict) -> str | None:
         return None
     if env.get("verdict") in ("주의", "이상") and not env.get("evidence"):
         return f"도구를 하나도 부르지 않고 '{env['verdict']}'이라고 했다. 도구로 확인한 값으로 다시 판단해라"
-    if env["from"] == "code":
+    if env["from"] == "code" and env.get("asked_by", "supervisor") == "supervisor":  # 진단팀이 물어본 것은 수리 판단에 안 쓴다
         lines = [x for x in env["body"].splitlines() if x.strip()]
         if not lines or not re.match(r"^\s*\**\s*수리 요청\s*[:：]\s*\**\s*(예|아니요)", lines[-1]):
             return "마지막 줄에 '수리 요청: 예' 또는 '수리 요청: 아니요' 한 줄이 없다. 판단을 끝내고 그 줄로 마쳐라"

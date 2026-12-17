@@ -333,6 +333,7 @@ class FormAndRecheck(unittest.TestCase):  # 12-17: 답 양식(A1)과 확인 규�
         self.assertIsNone(team.recheck_reason({**base, "marker": "TIMEOUT"}))
         code = {"from": "code", "marker": "DONE", "body": "판단: 주의\n원인은 DB", "verdict": "주의", "evidence": [{"tool": "x"}]}
         self.assertIn("수리 요청", team.recheck_reason(code))
+        self.assertIsNone(team.recheck_reason({**code, "asked_by": "zabbix"}))  # 진단팀의 부탁에는 수리 판단이 필요 없다
         self.assertIsNone(team.recheck_reason({**code, "body": code["body"] + "\n수리 요청: 아니요"}))
         self.assertIsNone(team.recheck_reason({**code, "body": code["body"] + "\n**수리 요청: 예**"}))
 
