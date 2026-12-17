@@ -171,8 +171,10 @@ def drill_summary(path: str) -> str:
     bad = [r for r in rows if not r["pass"]]
     for r in bad[:6]:
         out.append(f"  - X `{r['id']}` {r['name'][:60]}: {', '.join(r['bad']) or r['reason'][:80]}")
+    if memo.get("revived"):
+        out.append(f"- 되살아난 약점 {memo['revived']}개: 예전에 고쳐졌던 상황을 다시 틀림 (지시문·모델 변경 확인)")
     out.append(f"-# 복습 목록: 새로 {memo.get('added', 0)} · 졸업 {memo.get('graduated', 0)} · 남음 {memo.get('left', 0)}"
-               " (틀린 상황은 다음 주에 다시 내고, 3번 내리 맞히면 뺌)")
+               f" · 회귀 묶음 {memo.get('suite', 0)} (틀린 상황은 다음 주에 다시 내고, 3번 내리 맞히면 회귀 묶음으로 옮겨 매주 몇 개씩 다시 냄)")
     return "\n".join(out)
 
 

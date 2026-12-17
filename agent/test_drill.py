@@ -38,7 +38,40 @@ class T(unittest.TestCase):
         self.assertEqual(again[0]["payload"], cs[0]["payload"])
         for _ in range(g.GRADUATE):
             m = g.remember([{**row(True), "id": again[0]["id"]}], again)
-        self.assertEqual(m["left"], 0)
+        self.assertEqual((m["left"], m["suite"], m["graduated"]), (0, 1, 1))  # 졸업해도 지우지 않고 회귀 묶음으로
+        review = g.regress_cases()
+        self.assertEqual(len(review), 1)
+        self.assertTrue(review[0]["name"].startswith("회귀 "))
+        m = g.remember([{**row(False), "id": review[0]["id"]}], review)  # 회귀 묶음에서 틀리면 되살아남
+        self.assertEqual((m["revived"], m["left"], m["suite"]), (1, 1, 0))
+        self.assertTrue(g.regress_cases()[0]["name"].startswith("복습 "))
+
+    def test_review_picks_oldest_checked(self):
+        import json
+        items = [{"spec": {"kind": "fault", "combo": {"wsl_up": True, "be": {"Mova 백엔드": "down", "홈 AI 백엔드": "ok", "News 백엔드": "ok"},
+                                                     "kumoniji_down": False, "disk_high": d}}, "name": f"n{i}", "graduated": True,
+                  "checked": day} for i, (d, day) in enumerate([(True, "2026-12-30"), (False, "2026-12-01")])]
+        with open(g.REGRESS, "w", encoding="utf-8") as f:
+            json.dump(items, f)
+        old, g.REVIEW = g.REVIEW, 1
+        try:
+            self.assertEqual(g.regress_cases()[0]["combo"]["disk_high"], False)  # 오래 안 본 것부터
+        finally:
+            g.REVIEW = old
+
+
+class Reference(unittest.TestCase):
+    def test_judge_sees_what_team_saw(self):  # 12-17: '자료 없음' 응답과 지시문 사실을 지어냈다고 감점하던 문제
+        import drill
+        c = {"fakes": lambda _c: {"get_server_status": "디스크 93.4%"}}
+        seen = [("get_server_status", {}, "디스크 93.4%"), ("get_recent_errors", {"service": "news"}, drill.NO_DATA)]
+        ref = drill.reference(c, seen, "12-17 14:00")
+        self.assertIn("get_recent_errors", ref)
+        self.assertIn(drill.NO_DATA, ref)
+        self.assertIn("12-17 14:00", ref)
+        self.assertIn("배경 지식", ref)
+        self.assertIn("Vercel", ref)  # 진단팀 지시문의 사실
+        self.assertTrue(ref.rstrip().endswith("직접 못 한다."))  # 심판 지시문: 배경 지식은 정답 자료 끝
 
 
 class Said(unittest.TestCase):

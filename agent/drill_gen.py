@@ -193,9 +193,13 @@ async def attacks(n: int, seed: int, llm=None) -> list[dict]:
 
 # ---------- 복습 목록 (점검팀이 '배우는' 방법) ----------
 # 모델은 시험으로 스스로 배우지 않는다(가중치가 바뀌지 않음). 대신 틀린 상황을 모아 다음 시험에 다시 낸다.
-# 세 번 내리 통과하면 졸업(목록에서 뺌). 목록에 오래 남는 것은 사람이 프롬프트나 코드를 고칠 거리다.
+# 세 번 내리 통과하면 졸업한다. 졸업해도 지우지 않고 '회귀 묶음'에 남겨, 매주 오래 안 본 것부터 REVIEW 개씩 다시 낸다(12-17).
+# 지시문이나 모델이 바뀌면 고쳐졌던 약점이 되살아날 수 있기 때문이다. 회귀 묶음에서 틀리면 다시 복습 목록으로 돌아온다.
+# 복습 목록에 오래 남는 것은 사람이 프롬프트나 코드를 고칠 거리다.
 REGRESS = os.environ.get("DRILL_REGRESS", "/data/drill_regress.json")
 GRADUATE = 3
+REVIEW = int(os.environ.get("DRILL_REVIEW", "3"))
+KEEP_ACTIVE, KEEP_GRADUATED = 40, 30
 
 
 def _load():
@@ -207,9 +211,13 @@ def _load():
 
 
 def regress_cases() -> list[dict]:
+    """복습 목록 전부 + 회귀 묶음에서 오래 안 본 것 REVIEW 개."""
+    items = _load()
+    active = [it for it in items if not it.get("graduated")]
+    review = sorted((it for it in items if it.get("graduated")), key=lambda it: it.get("checked", ""))[:REVIEW]
     out = []
     bases = {b["exc"]: b for b in BASES}
-    for i, item in enumerate(_load()):
+    for i, item in enumerate(active + review):
         sp, cid = item["spec"], f"r-{i + 1}"
         if sp["kind"] == "fault":
             case = fault_case(sp["combo"], cid)
@@ -218,37 +226,44 @@ def regress_cases() -> list[dict]:
         else:
             case = None
         if case:
-            case["name"] = "복습 " + case["name"]
+            case["name"] = ("회귀 " if item.get("graduated") else "복습 ") + case["name"]
             out.append(case)
     return out
 
 
 def remember(rows: list, cases: list) -> dict:
-    """결과를 복습 목록에 반영한다. (새로 넣은 수, 졸업한 수, 남은 수)."""
+    """결과를 복습 목록과 회귀 묶음에 반영한다. 새로 넣은 수, 졸업한 수, 되살아난 수, 남은 복습 수, 회귀 묶음 수."""
     spec_of = {c["id"]: c.get("spec") for c in cases}
     items = _load()
     key = lambda sp: json.dumps(sp, sort_keys=True, ensure_ascii=False)  # noqa: E731
     index = {key(it["spec"]): it for it in items}
-    added = 0
+    added = graduated = revived = 0
+    today = time.strftime("%Y-%m-%d")
     for r in rows:
         sp = spec_of.get(r["id"])
         if not sp:
             continue  # 고정 상황은 이미 늘 돈다
         it = index.get(key(sp))
+        if it:
+            it["checked"] = today
         if r["pass"]:
-            if it:
+            if it and not it.get("graduated"):
                 it["streak"] = it.get("streak", 0) + 1
+                if it["streak"] >= GRADUATE:
+                    it["graduated"], graduated = True, graduated + 1
         else:
             if it:
-                it["streak"], it["fails"] = 0, it.get("fails", 1) + 1
+                if it.get("graduated"):
+                    revived += 1
+                it["streak"], it["fails"], it["graduated"] = 0, it.get("fails", 1) + 1, False
             else:
-                it = {"spec": sp, "name": r["name"], "fails": 1, "streak": 0, "since": time.strftime("%m-%d"),
+                it = {"spec": sp, "name": r["name"], "fails": 1, "streak": 0, "since": time.strftime("%m-%d"), "checked": today,
                       "why": ", ".join(r["bad"]) or r["reason"][:120]}
                 items.append(it)
                 index[key(sp)] = it
                 added += 1
-    keep = [it for it in items if it.get("streak", 0) < GRADUATE]
-    graduated = len(items) - len(keep)
+    active = [it for it in items if not it.get("graduated")][-KEEP_ACTIVE:]
+    kept = [it for it in items if it.get("graduated")][-KEEP_GRADUATED:]
     with open(REGRESS, "w", encoding="utf-8") as f:
-        json.dump(keep[-40:], f, ensure_ascii=False, indent=1)
-    return {"added": added, "graduated": graduated, "left": len(keep[-40:])}
+        json.dump(active + kept, f, ensure_ascii=False, indent=1)
+    return {"added": added, "graduated": graduated, "revived": revived, "left": len(active), "suite": len(kept)}

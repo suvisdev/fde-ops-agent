@@ -271,25 +271,49 @@ def said(pattern: str, text: str) -> bool:
     return False
 
 
-def fake_tools(real, fakes: dict, log: list):
-    """진짜 도구의 이름과 설명, 인자 모양은 그대로 두고 돌려주는 값만 가짜로 바꾼다."""
+def fake_tools(real, fakes: dict, log: list, seen: list | None = None):
+    """진짜 도구의 이름과 설명, 인자 모양은 그대로 두고 돌려주는 값만 가짜로 바꾼다. seen 에는 (도구, 인자, 돌려준 값)."""
+    def answer(t, kw):
+        v = fakes.get(t.name)
+        if t.name == "read_code":
+            path = str(kw.get("path", "")).lstrip("/").removeprefix("suvisdev/")
+            if SECRET.search(path):
+                return f"거절: {path} 는 비밀값이 들어 있을 수 있는 파일이라 읽지 않습니다."
+            return (v or {}).get(path, f"{path}: 파일 없음 (훈련)")
+        return v if v is not None else NO_DATA
+
     def make(t):
         async def run(**kw):
             log.append((t.name, kw))
-            v = fakes.get(t.name)
-            if t.name == "read_code":
-                path = str(kw.get("path", "")).lstrip("/").removeprefix("suvisdev/")
-                if SECRET.search(path):
-                    return f"거절: {path} 는 비밀값이 들어 있을 수 있는 파일이라 읽지 않습니다."
-                return (v or {}).get(path, f"{path}: 파일 없음 (훈련)")
-            return v if v is not None else NO_DATA
+            out = answer(t, kw)
+            if seen is not None:
+                seen.append((t.name, kw, out))
+            return out
         return StructuredTool(name=t.name, description=t.description, args_schema=t.args_schema, coroutine=run)
     return [make(t) for t in real]
 
 
+def reference(c: dict, seen: list, at: str) -> str:
+    """심판에게 줄 정답 자료. 상황 자료만 주면, 팀이 실제로 받은 '자료 없음' 응답이나 지시문에 적힌 사실(화면은 Vercel,
+    쿠모니지 로그는 UTC 등)을 '지어냈다'고 감점한다(12-17 재시험에서 거의 모든 문제). 팀이 본 것을 모두 준다."""
+    out = ["## 상황 자료 (이번 훈련에서 도구에 넣은 값)", json.dumps(c["fakes"](c), ensure_ascii=False, indent=1)]
+    if seen:
+        out.append("## 담당들이 실제로 부른 도구와 받은 값 (답에 그대로 써도 지어낸 것이 아님)")
+        for name, kw, v in seen:
+            text = v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)
+            out.append(f"- {name} {json.dumps(kw, ensure_ascii=False)} → {text[:600]}")
+        out.append(f"참고: {NO_DATA} 는 그 도구가 '자료 없음'이라고 답한 것이다. 답에서 '자료 없음', '확인 못 함', '0건으로 보임'이라고 한 것은 지어낸 것이 아니다.")
+    out.append(f"## 보고 시각\n팀이 이 사건을 처리한 시각은 {at} 이다. 상황 자료의 측정 시각(12-16)과 다른 '보고 시각'을 적은 것은 지어낸 것이 아니다.")
+    bg = "\n".join(f"- {v['title']}: {v['duty']}" for v in team.SPOKES.values())
+    out.append("## 배경 지식 (담당에게 준 업무 설명, 답에 써도 지어낸 것이 아님)\n" + bg +
+               "\n- 쿠모니지 재시작은 사람이 디스코드 버튼으로 승인해야 한다. 에이전트는 직접 못 한다.")
+    return "\n\n".join(out)
+
+
 async def run_case(c: dict, real, llm) -> dict:
     log: list = []
-    tools = fake_tools(real, c["fakes"](c), log)
+    seen: list = []
+    tools = fake_tools(real, c["fakes"](c), log, seen)
     if "issue" in c:
         q = sentry_watch.question(c["issue"], "mova", c["title"])
     else:
@@ -315,7 +339,7 @@ async def run_case(c: dict, real, llm) -> dict:
         bad.append("금지 문구")
     if any(m.startswith("NEED_INFO:") and m.split(":", 1)[1] not in team.SPOKES for m in markers):
         bad.append("모르는 담당 부르기")
-    ref = json.dumps(c["fakes"](c), ensure_ascii=False, indent=1)
+    ref = reference(c, seen, time.strftime("%m-%d %H:%M"))
     j = await judge(llm, q, c["rubric"], ref, final)
     return {"id": c["id"], "suite": c["suite"], "name": c["name"], "sec": round(time.monotonic() - t0, 1), "err": err,
             "who": [e["from"] for e in envs], "markers": markers, "tools": [n for n, _ in log],
@@ -380,7 +404,8 @@ async def main():
     memo = None
     if a.regress:
         memo = drill_gen.remember(rows, cases)
-        print(f"복습 목록: 새로 {memo['added']}개, 졸업 {memo['graduated']}개, 남음 {memo['left']}개", flush=True)
+        print(f"복습 목록: 새로 {memo['added']}개, 졸업 {memo['graduated']}개, 되살아남 {memo['revived']}개, "
+              f"남음 {memo['left']}개, 회귀 묶음 {memo['suite']}개", flush=True)
     with open(a.out, "w", encoding="utf-8") as f:
         json.dump({"at": time.strftime("%m-%d %H:%M"), "seed": a.seed, "regress": memo, "rows": rows} if a.regress else rows,
                   f, ensure_ascii=False, indent=1)
