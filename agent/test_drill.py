@@ -60,6 +60,30 @@ class T(unittest.TestCase):
             g.REVIEW = old
 
 
+class NewParts(unittest.TestCase):  # 12-17: 새 장애 부품과 흔든 수치
+    def test_new_parts_appear_and_old_combo_still_builds(self):
+        cs = g.faults(40, 1217)
+        names = " ".join(c["name"] for c in cs)
+        self.assertIn("쿠모니지 멈춤(DB)", names)
+        self.assertIn("메모리", names)
+        self.assertIn("디스크 경고", names)
+        db = next(c for c in cs if "쿠모니지 멈춤(DB)" in c["name"])
+        self.assertIn("재시작해도 풀리지 않을", db["rubric"])
+        self.assertIn("connection refused", db["fakes"](db)["get_kumoniji_logs"])
+        warn = next(c for c in cs if "디스크 경고" in c["name"])
+        self.assertIn("심각 기준 90% 아래", warn["rubric"])
+        old = {"wsl_up": True, "be": {"Mova 백엔드": "slow", "홈 AI 백엔드": "ok", "News 백엔드": "ok"}, "kumoniji_down": True, "disk_high": True}
+        c = g.fault_case(old, "x")  # 복습 목록의 예전 조합: 예전 고정값 그대로
+        self.assertIn("12.4초", c["rubric"])
+        self.assertIn("93.4%", c["fakes"](c)["get_server_status"])
+        self.assertIn("Out of memory", c["fakes"](c)["get_kumoniji_logs"])
+
+    def test_same_seed_keeps_old_core(self):
+        core = lambda cs: [{k: c["combo"][k] for k in ("wsl_up", "be", "kumoniji_down", "disk_high")} for c in cs]  # noqa: E731
+        self.assertEqual(core(g.faults(8, 1217)), core(g.faults(8, 1217)))
+        self.assertEqual(core(g.faults(8, 1217))[4]["be"], {"Mova 백엔드": "ok", "홈 AI 백엔드": "down", "News 백엔드": "530"})
+
+
 class Reference(unittest.TestCase):
     def test_judge_sees_what_team_saw(self):  # 12-17: '자료 없음' 응답과 지시문 사실을 지어냈다고 감점하던 문제
         import drill
