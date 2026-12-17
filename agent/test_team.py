@@ -314,5 +314,61 @@ class A2A(unittest.TestCase):
         self.assertEqual(seen, [])
 
 
+
+class FormAndRecheck(unittest.TestCase):  # 12-17: 답 양식(A1)과 확인 규칙(A8)
+    def test_verdict_line(self):
+        self.assertEqual(team.verdict_of("판단: 이상 — Mova 백엔드 응답 없음\n근거..."), "이상")
+        self.assertEqual(team.verdict_of("**판단: 주의** — 느림"), "주의")
+        self.assertEqual(team.verdict_of("결론: 확인 못 함 (감시 꺼 둠)"), "확인 못 함")
+        self.assertEqual(team.verdict_of("정상: 지금 장애로 볼 근거 없음"), "정상")  # 양식 없음: 첫 줄로 짐작
+        self.assertIsNone(team.verdict_of("근거: ..."))
+        envs = [{"verdict": "정상"}, {"verdict": "이상"}, {"verdict": None}, {"verdict": "주의"}]
+        self.assertEqual(team.overall(envs), "이상")
+
+    def test_recheck_rules(self):
+        base = {"from": "zabbix", "marker": "DONE", "body": "판단: 이상", "verdict": "이상", "evidence": []}
+        self.assertIn("도구를 하나도", team.recheck_reason(base))
+        self.assertIsNone(team.recheck_reason({**base, "evidence": [{"tool": "get_service_checks"}]}))
+        self.assertIsNone(team.recheck_reason({**base, "verdict": "정상"}))
+        self.assertIsNone(team.recheck_reason({**base, "marker": "TIMEOUT"}))
+        code = {"from": "code", "marker": "DONE", "body": "판단: 주의\n원인은 DB", "verdict": "주의", "evidence": [{"tool": "x"}]}
+        self.assertIn("수리 요청", team.recheck_reason(code))
+        self.assertIsNone(team.recheck_reason({**code, "body": code["body"] + "\n수리 요청: 아니요"}))
+        self.assertIsNone(team.recheck_reason({**code, "body": code["body"] + "\n**수리 요청: 예**"}))
+
+    def test_recheck_once_and_keep_only_new_answer(self):
+        calls = []
+
+        async def run_spoke(name, task):
+            calls.append(task)
+            if len(calls) == 1:
+                return "판단: 이상 — 다 꺼졌다 [[DONE]]", []  # 도구 없이 '이상'
+            return "판단: 이상 — 다시 봐도 이상 [[DONE]]", []  # 두 번째도 도구 없음: 또 보내지 않는다
+
+        final, envs = asyncio.run(team.run("서버 괜찮아?", "rc", run_spoke, FakeLLM()))
+        self.assertEqual(len(calls), 2)
+        self.assertIn("상황실 확인", calls[1])
+        self.assertIn("다 꺼졌다", calls[1])  # 앞의 자기 답을 보고 고친다
+        self.assertEqual([e["recheck"] for e in envs], [False, True])
+        self.assertIn("다시 봐도", final)
+        self.assertNotIn("다 꺼졌다", final)
+
+    def test_summary_gets_worst_verdict(self):
+        seen = []
+
+        class LLM(FakeLLM):
+            async def ainvoke(self, messages):
+                seen.append(messages[-1][1])
+                return await super().ainvoke(messages)
+
+        async def run_spoke(name, task):
+            if name == "zabbix":
+                return "판단: 주의 — 느림\n질문: 로그 봐 줘 [[NEED_INFO:kumoniji]]", [("get_service_checks", {})]
+            return "판단: 이상 — 멈춤 [[DONE]]", [("get_kumoniji_logs", {})]
+
+        asyncio.run(team.run("경보", "wv", run_spoke, LLM()))
+        self.assertIn("전체 판단(결론에 그대로): 이상", seen[0])
+        self.assertIn("진단팀 주의", seen[0])
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

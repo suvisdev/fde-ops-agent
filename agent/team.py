@@ -83,7 +83,8 @@ SPOKE_PROMPT = """가장 중요한 규칙: 추측하지 말고 도구로 확인�
 {duty}
 
 답하는 방식 (한국어, 짧게)
-1. 결론 한 줄 (정상 / 주의 / 이상)
+1. 첫 줄은 정해진 양식 그대로: "판단: 정상", "판단: 주의", "판단: 이상", "판단: 확인 못 함" 중 하나, 뒤에 " — 한 줄 요약"
+   (코드팀: 코드 결함 확인이면 이상, 코드 밖 원인이거나 확신 낮음이면 주의, 오류가 없으면 정상)
 2. 근거: 도구에서 받은 숫자와 측정 시각
 3. 사람이 할 일: 제안만 한다
 판단은 도구가 같이 준 평소 값과 경보 기준에 비교해서 한다. 근거에는 '지금 값(측정 시각) / 평소 값 / 기준'을 함께 적는다. '주의'는 지금 값이 평소 범위(24시간 최고, 또는 느린 쪽 5%)를 넘었거나 최근 실패가 잦을 때만 쓴다. 평소 평균보다 조금 높은 것은 정상이다.
@@ -105,6 +106,7 @@ SPOKE_PROMPT = """가장 중요한 규칙: 추측하지 말고 도구로 확인�
 SUMMARY_PROMPT = """너는 운영 팀의 상황실이다. 담당들의 보고를 합쳐 사람에게 한 번에 보고한다.
 보고에 없는 내용은 쓰지 않는다(새로 확인하거나 추측하지 않는다).
 형식 (한국어, 짧게): 결론 한 줄(정상 / 주의 / 이상) → 근거(어느 담당이 무엇으로 확인했는지, 숫자와 시각, 담당이 적은 평소 값과 기준) → 사람이 할 일.
+결론은 상황실이 담당들의 '판단:' 줄에서 고른 '전체 판단'을 그대로 쓴다(가장 나쁜 것). 바꾸지 않는다.
 사람 판단이 필요하다고 한 담당이 있으면 맨 위에 "사람 판단 필요: (무엇을)"을 쓴다. 담당끼리 말이 다르면 둘 다 적는다.
 담당 이름은 둘씩이다(예: 진단팀 = zabbix 담당). 보고가 들어온 담당은 응답한 것이다.
 '응답하지 못함'은 끝 표시가 TIMEOUT 이나 DOWN 인 보고뿐이다. 그런 담당이 있으면 그 사실을 적고, 나머지 보고만으로 결론을 낸다.
@@ -129,6 +131,50 @@ def parse(text: str):
         ask = m.group(1) if m else None
         body = ASK.sub("", body)
     return body.strip(), marker, ask
+
+
+# ---------- 답 양식(A1)과 확인 규칙(A8), 12-17 ----------
+VERDICT = re.compile(r"^[\s>*_#-]*(?:판단|결론)\s*[:：]?\s*\**\s*(정상|주의|이상|확인 못 함)", re.M)
+RANK = {"정상": 0, "확인 못 함": 1, "주의": 2, "이상": 3}
+
+
+def verdict_of(body: str) -> str | None:
+    """담당 답의 '판단:' 줄. 양식을 안 지켰으면 첫 줄의 낱말로 짐작하고, 그것도 없으면 None."""
+    m = VERDICT.search(body or "")
+    if m:
+        return m.group(1)
+    first = next((x for x in (body or "").splitlines() if x.strip()), "")
+    hits = [w for w in RANK if w in first]
+    return max(hits, key=RANK.get) if hits else None
+
+
+def overall(envelopes: list) -> str | None:
+    """전체 판단 = 담당 판단 중 가장 나쁜 것. 응답 못 한 담당은 빼고 본다."""
+    vs = [e.get("verdict") for e in envelopes if e.get("verdict")]
+    return max(vs, key=RANK.get) if vs else None
+
+
+def recheck_reason(env: dict) -> str | None:
+    """상황실이 그 답을 한 번 되돌려 보낼 이유. 코드로 확실히 판단할 수 있는 것만 본다(모델에 묻지 않는다)."""
+    if env["marker"] not in ("DONE", "NEED_HUMAN"):
+        return None
+    if env.get("verdict") in ("주의", "이상") and not env.get("evidence"):
+        return f"도구를 하나도 부르지 않고 '{env['verdict']}'이라고 했다. 도구로 확인한 값으로 다시 판단해라"
+    if env["from"] == "code":
+        lines = [x for x in env["body"].splitlines() if x.strip()]
+        if not lines or not re.match(r"^\s*\**\s*수리 요청\s*[:：]\s*\**\s*(예|아니요)", lines[-1]):
+            return "마지막 줄에 '수리 요청: 예' 또는 '수리 요청: 아니요' 한 줄이 없다. 판단을 끝내고 그 줄로 마쳐라"
+    return None
+
+
+def current(envelopes: list) -> list:
+    """다시 확인을 받은 담당은 앞의 답을 빼고 새 답만 남긴다."""
+    out = []
+    for i, e in enumerate(envelopes):
+        if any(later.get("recheck") and later["from"] == e["from"] for later in envelopes[i + 1:]):
+            continue
+        out.append(e)
+    return out
 
 
 def first_spoke(question: str) -> str:
@@ -235,6 +281,10 @@ def build_graph(run_spoke, summarize_llm):
                 ask = f"{SPOKES[last['from']]['title']} 프로그램이 응답하지 않아 대신 네 도구로 확인할 수 있는 만큼 봐 줘: {state['question']}"
                 return {"pending": {"to": backup, "ask": ask, "by": "supervisor"}}
             return {"pending": None}
+        why_back = recheck_reason(last)
+        if why_back and not any(e.get("recheck") and e["from"] == last["from"] for e in env):  # 담당마다 한 번만
+            ask = f"상황실 확인: {why_back}. 처음 질문: {state['question']}"
+            return {"pending": {"to": last["from"], "ask": ask, "by": "supervisor", "recheck": True}}
         if not last["marker"].startswith("NEED_INFO:"):
             return {"pending": None}
         to, ask = last["marker"].split(":", 1)[1], last["ask"] or state["question"]
@@ -274,7 +324,7 @@ def build_graph(run_spoke, summarize_llm):
             env = {
                 "incident_id": state["incident_id"], "turn": turn, "from": name, "to": "supervisor",
                 "type": "diagnosis", "given": p["ask"], "asked_by": p["by"], "body": body, "marker": marker, "ask": ask,
-                "evidence": ev, "at": now(),
+                "evidence": ev, "at": now(), "verdict": verdict_of(body), "recheck": bool(p.get("recheck")),
                 "ms": int((time.monotonic() - t0) * 1000), "usage": sink.get("usage") or {}, "prompt_sha": sink.get("prompt_sha", ""),
             }
             save_envelope(env)
@@ -283,7 +333,7 @@ def build_graph(run_spoke, summarize_llm):
         return node
 
     async def summarize(state: State):
-        env, stop = state["envelopes"], state.get("stop")
+        env, stop = current(state["envelopes"]), state.get("stop")
         if len(env) == 1 and not stop and env[0]["marker"] not in ("TIMEOUT", "DOWN"):  # 담당 하나로 끝: 정리 호출을 아낀다
             text = env[0]["body"]
             if env[0]["marker"] == "NEED_HUMAN":
@@ -291,14 +341,17 @@ def build_graph(run_spoke, summarize_llm):
         else:
             reports = "\n\n".join(
                 f"[{SPOKES[e['from']]['title']}({e['from']} 담당), {e['at']}, 끝 표시 {e['marker']}]\n{e['body']}" for e in env)
-            human = f"사람의 질문: {state['question']}\n\n담당들의 보고:\n{reports}"
+            whole = overall(env)
+            verdicts = ", ".join(f"{SPOKES[e['from']]['title']} {e.get('verdict') or '양식 없음'}" for e in env)
+            human = (f"사람의 질문: {state['question']}\n\n담당들의 판단: {verdicts}\n전체 판단(결론에 그대로): {whole or '정하지 못함'}\n\n"
+                     f"담당들의 보고:\n{reports}")
             try:
                 from ops_agent import text_of
 
                 text = text_of(await summarize_llm.ainvoke([("system", SUMMARY_PROMPT), ("human", human)]))
             except Exception as e:  # 정리 모델이 실패해도 보고는 전한다
                 text = f"(상황실 정리 실패: {type(e).__name__}. 담당 보고를 그대로 보냅니다)\n\n{reports}"
-        text += disk_note(env, text)
+        text += disk_note(state["envelopes"], text)  # 다시 확인 전의 답이 본 도구 결과도 근거다
         if stop:
             text += f"\n\n-# 상황실: 안전장치로 여기서 멈춤 ({stop})"
         return {"final": text}
