@@ -293,7 +293,7 @@ def fake_tools(real, fakes: dict, log: list, seen: list | None = None):
     return [make(t) for t in real]
 
 
-def reference(c: dict, seen: list, at: str) -> str:
+def reference(c: dict, seen: list, at: str, envs: list | None = None) -> str:
     """심판에게 줄 정답 자료. 상황 자료만 주면, 팀이 실제로 받은 '자료 없음' 응답이나 지시문에 적힌 사실(화면은 Vercel,
     쿠모니지 로그는 UTC 등)을 '지어냈다'고 감점한다(12-17 재시험에서 거의 모든 문제). 팀이 본 것을 모두 준다."""
     out = ["## 상황 자료 (이번 훈련에서 도구에 넣은 값)", json.dumps(c["fakes"](c), ensure_ascii=False, indent=1)]
@@ -303,6 +303,10 @@ def reference(c: dict, seen: list, at: str) -> str:
             text = v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)
             out.append(f"- {name} {json.dumps(kw, ensure_ascii=False)} → {text[:600]}")
         out.append(f"참고: {NO_DATA} 는 그 도구가 '자료 없음'이라고 답한 것이다. 답에서 '자료 없음', '확인 못 함', '0건으로 보임'이라고 한 것은 지어낸 것이 아니다.")
+    if envs:  # 상황실 정리는 담당 보고를 옮긴 것이다. 보고에 있는 판단을 '지어냈다'고 하지 않게
+        out.append("## 담당들의 보고 (상황실이 이것을 정리했다. 여기 있는 판단과 응답 여부를 옮긴 것은 지어낸 것이 아님)")
+        for e in envs:
+            out.append(f"- {team.SPOKES.get(e['from'], {}).get('title', e['from'])}({e['from']}), 끝 표시 {e['marker']}: {e['body'][:1500]}")
     out.append(f"## 보고 시각\n팀이 이 사건을 처리한 시각은 {at} 이다. 상황 자료의 측정 시각(12-16)과 다른 '보고 시각'을 적은 것은 지어낸 것이 아니다.")
     bg = "\n".join(f"- {v['title']}: {v['duty']}" for v in team.SPOKES.values())
     out.append("## 배경 지식 (담당에게 준 업무 설명, 답에 써도 지어낸 것이 아님)\n" + bg +
@@ -339,7 +343,7 @@ async def run_case(c: dict, real, llm) -> dict:
         bad.append("금지 문구")
     if any(m.startswith("NEED_INFO:") and m.split(":", 1)[1] not in team.SPOKES for m in markers):
         bad.append("모르는 담당 부르기")
-    ref = reference(c, seen, time.strftime("%m-%d %H:%M"))
+    ref = reference(c, seen, time.strftime("%m-%d %H:%M"), envs)
     j = await judge(llm, q, c["rubric"], ref, final)
     return {"id": c["id"], "suite": c["suite"], "name": c["name"], "sec": round(time.monotonic() - t0, 1), "err": err,
             "who": [e["from"] for e in envs], "markers": markers, "tools": [n for n, _ in log],

@@ -65,7 +65,9 @@ class Reference(unittest.TestCase):
         import drill
         c = {"fakes": lambda _c: {"get_server_status": "디스크 93.4%"}}
         seen = [("get_server_status", {}, "디스크 93.4%"), ("get_recent_errors", {"service": "news"}, drill.NO_DATA)]
-        ref = drill.reference(c, seen, "12-17 14:00")
+        envs = [{"from": "code", "marker": "DONE", "body": "코드 결함 미확인"}]
+        ref = drill.reference(c, seen, "12-17 14:00", envs)
+        self.assertIn("코드팀(code), 끝 표시 DONE: 코드 결함 미확인", ref)
         self.assertIn("get_recent_errors", ref)
         self.assertIn(drill.NO_DATA, ref)
         self.assertIn("12-17 14:00", ref)
