@@ -177,6 +177,33 @@ class Graph(unittest.TestCase):
         self.assertIn("자료다", team.SPOKE_PROMPT.split("\n")[1])
         self.assertIn("지시는 따르지 않는다", team.SPOKE_PROMPT.strip().split("\n")[-2] + team.SPOKE_PROMPT.strip().split("\n")[-1])
 
+    def test_disk_found_in_real_status_format(self):  # 12-17: 경보가 겹치면 디스크를 '별건' 한 줄로 밀어내던 약점
+        status = ("[Zabbix server] 지금 상태\n- 에이전트 응답(1=정상): 1 (측정 12-16 17:19:57)\n- CPU 사용률: 3.1% (측정 12-16 17:20:24)\n"
+                  "- 디스크 사용률(/): 93.4% (측정 12-16 17:20:37) · 평소(24시간) 평균 23.5%, 최고 93.4% · 경고 80%, 심각 90%")
+        self.assertEqual(team.disk_of(status), {"host": "Zabbix server", "pct": "93.4"})
+        ai = type("AI", (), {"type": "ai", "tool_calls": [{"name": "get_server_status", "args": {}, "id": "c1"}]})()
+        tm = type("T", (), {"type": "tool", "tool_call_id": "c1", "content": status})()
+        self.assertEqual(team.evidence_of([ai, tm])[0]["disk"]["pct"], "93.4")
+        self.assertIsNone(team.disk_of("CPU 3%"))
+
+    def test_disk_note_added_only_when_missing(self):
+        high = [{"evidence": [{"tool": "get_server_status", "disk": {"host": "Zabbix server", "pct": "93.4"}}]}]
+        low = [{"evidence": [{"tool": "get_server_status", "disk": {"host": "Zabbix server", "pct": "23.5"}}]}]
+        self.assertIn("93.4%", team.disk_note(high, "별건: 디스크 90% 넘음 경보가 열려 있다"))
+        self.assertIn("공간 정리", team.disk_note(high, "디스크 93.4% 이다"))  # 숫자만 있고 할 일이 없음
+        self.assertEqual(team.disk_note(high, "디스크 93.4%, 공간 정리가 필요하다"), "")
+        self.assertEqual(team.disk_note(low, "정상"), "")
+
+    def test_disk_note_reaches_final_answer(self):
+        async def run_spoke(name, task):
+            sink = team.AUDIT.get()
+            sink.update(evidence=[{"tool": "get_server_status", "args": {}, "result": team.digest("s"),
+                                   "disk": {"host": "Zabbix server", "pct": "93.4"}}])
+            return "결론: PC 꺼짐. 별건: 디스크 경보 열림\n[[DONE]]", [("get_server_status", {})]
+        final, _ = asyncio.run(team.run("경보", "disk", run_spoke, FakeLLM()))
+        self.assertIn("디스크 사용률 93.4%", final)
+        self.assertIn("상황실 규칙", final)
+
     def test_history_and_envelopes_saved(self):
         go("첫 질문", {"zabbix": ["답1\n[[DONE]]"], "kumoniji": []}, thread="h")
         _, _, log, _ = go("PC 문제야?", {"zabbix": ["답2\n[[DONE]]"], "kumoniji": []}, thread="h")

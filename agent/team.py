@@ -107,7 +107,8 @@ SUMMARY_PROMPT = """너는 운영 팀의 상황실이다. 담당들의 보고를
 사람 판단이 필요하다고 한 담당이 있으면 맨 위에 "사람 판단 필요: (무엇을)"을 쓴다. 담당끼리 말이 다르면 둘 다 적는다.
 담당 이름은 둘씩이다(예: 진단팀 = zabbix 담당). 보고가 들어온 담당은 응답한 것이다.
 '응답하지 못함'은 끝 표시가 TIMEOUT 이나 DOWN 인 보고뿐이다. 그런 담당이 있으면 그 사실을 적고, 나머지 보고만으로 결론을 낸다.
-담당이 응답하지 않은 것은 우리 운영 프로그램(담당 에이전트)의 문제이지 감시 대상 서비스의 장애가 아니다. 서비스 상태는 다른 담당이 확인한 값으로만 판단한다."""
+담당이 응답하지 않은 것은 우리 운영 프로그램(담당 에이전트)의 문제이지 감시 대상 서비스의 장애가 아니다. 서비스 상태는 다른 담당이 확인한 값으로만 판단한다.
+주된 장애와 따로인 문제(별건)도 심각 기준을 넘었으면 숫자와 사람이 할 일을 같이 적는다(예: 디스크 93.4%, 공간 정리)."""
 
 # 담당이 [[NEED_INFO:zabbix(진단팀)]] 처럼 괄호로 부서 이름을 붙여도 알아본다(12-16 점검팀 시험에서 발견)
 MARK = re.compile(r"\[\[\s*(DONE|NEED_HUMAN|NO_REPLY|END|NEED_INFO\s*:\s*[A-Za-z_]+)\s*(?:\([^)\]]*\))?\s*\]\]")
@@ -296,6 +297,7 @@ def build_graph(run_spoke, summarize_llm):
                 text = text_of(await summarize_llm.ainvoke([("system", SUMMARY_PROMPT), ("human", human)]))
             except Exception as e:  # 정리 모델이 실패해도 보고는 전한다
                 text = f"(상황실 정리 실패: {type(e).__name__}. 담당 보고를 그대로 보냅니다)\n\n{reports}"
+        text += disk_note(env, text)
         if stop:
             text += f"\n\n-# 상황실: 안전장치로 여기서 멈춤 ({stop})"
         return {"final": text}
@@ -340,6 +342,36 @@ def digest(text) -> dict:
     return {"head": s[:DIGEST_CHARS], "sha": hashlib.sha256(s.encode("utf-8", "replace")).hexdigest()[:16], "len": len(s)}
 
 
+DISK_LIMIT = float(os.environ.get("DISK_LIMIT", "90"))  # Zabbix 의 디스크 '심각' 기준과 같게
+DISK_LINE = re.compile(r"^\[([^\]]+)\].*?$.*?디스크 사용률\(/\)\s*[:：]\s*([\d.]+)\s*%", re.S | re.M)
+
+
+def disk_of(text) -> dict | None:
+    """get_server_status 결과에서 {'host', 'pct'} 를 뽑는다. 없으면 None."""
+    m = DISK_LINE.search(text if isinstance(text, str) else "")
+    return {"host": m.group(1), "pct": m.group(2)} if m else None
+
+
+def disk_note(envelopes: list, text: str) -> str:
+    """담당이 본 디스크가 심각 기준을 넘었는데 최종 답에 그 숫자나 정리 조치가 없으면 붙일 줄. 경보가 여럿 겹치면
+    정리 모델이 디스크를 '별건' 한 줄로 밀어내는 일이 훈련에서 나왔다(12-16). 모델에 맡기지 않고 코드로 보탠다."""
+    seen, lines = set(), []
+    for env in envelopes:
+        for e in env.get("evidence") or []:
+            d = e.get("disk")
+            if not d or d["host"] in seen:
+                continue
+            seen.add(d["host"])
+            try:
+                high = float(d["pct"]) >= DISK_LIMIT
+            except ValueError:
+                continue
+            if high and not (d["pct"] in text and "정리" in text):
+                lines.append(f"**별건, 사람이 할 일:** [{d['host']}] 디스크 사용률 {d['pct']}% (심각 기준 {DISK_LIMIT:g}% 넘음). "
+                             "공간 정리가 필요합니다. 봇은 아무것도 지우지 않습니다.")
+    return ("\n\n" + "\n".join(lines) + "\n-# 상황실 규칙으로 붙인 줄 (디스크 심각)") if lines else ""
+
+
 def evidence_of(messages) -> list:
     """에이전트 대화에서 (도구, 인자, 결과 요약)을 차례대로 뽑는다."""
     results = {getattr(m, "tool_call_id", None): getattr(m, "content", "") for m in messages if getattr(m, "type", "") == "tool"}
@@ -349,6 +381,8 @@ def evidence_of(messages) -> list:
             e = {"tool": c["name"], "args": c["args"]}
             if c.get("id") in results:
                 e["result"] = digest(results[c["id"]])
+                if c["name"] == "get_server_status" and (d := disk_of(results[c["id"]])):
+                    e["disk"] = d
             out.append(e)
     return out
 
