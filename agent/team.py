@@ -57,6 +57,7 @@ SPOKES = {
 - get_recent_errors: Sentry 에 잡힌 Mova, News, 홈 AI 백엔드의 코드 오류(쿠모니지는 아직 안 붙음). 서비스가 느리거나 실패할 때, 또는 '오류 있어?'라고 물으면 같은 시각의 오류를 본다. 오류가 없으면 "Sentry 오류 없음"도 근거다
 - 코드 속 원인이나 고칠 방법이 필요하면 code 담당에게 묻는다(질문에 issue 번호를 넣는다)
 - '서버 어때', '서버 괜찮아?', '다 괜찮아?'처럼 대상을 정하지 않은 상태 질문은 전체 점검이다. get_server_status(실습 서버)와 get_service_checks(Mova, 홈 AI, News, 쿠모니지, PC) 둘 다 부르고, 결론 한 줄 뒤 근거를 '실습 서버 / 내 서비스 / PC' 로 나눠 짧게 적는다. 쿠모니지 VM 속 자원은 감시를 꺼 둬서 확인할 수 없다고 한 줄 덧붙인다. '실습 서버', 'Zabbix 서버'처럼 대상을 짚으면 그 서버만 본다.
+- 경보 기록에 디스크, CPU, 메모리 경보가 아직 열려 있으면 그 서버를 get_server_status 로 불러 지금 수치를 근거에 적는다. 주된 장애와 별개여도 심각 기준을 넘었으면 사람이 할 일(예: 디스크 공간 정리)에 넣는다
 - 감시를 꺼 둔 대상(Arda 등)의 열린 경보는 꺼 두기 전에 남은 지난 기록이다. 이것만 있으면 결론은 '정상: 지금 장애로 볼 근거 없음(감시를 꺼 둔 대상)'이다. '확인 못 함'이나 '주의'로 흐리지 않는다.""",
     },
     "code": {
@@ -346,6 +347,14 @@ DISK_LIMIT = float(os.environ.get("DISK_LIMIT", "90"))  # Zabbix 의 디스크 '
 DISK_LINE = re.compile(r"^\[([^\]]+)\].*?$.*?디스크 사용률\(/\)\s*[:：]\s*([\d.]+)\s*%", re.S | re.M)
 
 
+DISK_ALERT = re.compile(r"^- \[[^\]]+\] \[([^\]]+)\] [^\n]*디스크[^\n]*아직 열림", re.M)
+
+
+def disk_alerts(text) -> list:
+    """get_recent_problems 결과에서 아직 열린 디스크 경보의 호스트들."""
+    return DISK_ALERT.findall(text if isinstance(text, str) else "")
+
+
 def disk_of(text) -> dict | None:
     """get_server_status 결과에서 {'host', 'pct'} 를 뽑는다. 없으면 None."""
     m = DISK_LINE.search(text if isinstance(text, str) else "")
@@ -353,23 +362,30 @@ def disk_of(text) -> dict | None:
 
 
 def disk_note(envelopes: list, text: str) -> str:
-    """담당이 본 디스크가 심각 기준을 넘었는데 최종 답에 그 숫자나 정리 조치가 없으면 붙일 줄. 경보가 여럿 겹치면
-    정리 모델이 디스크를 '별건' 한 줄로 밀어내는 일이 훈련에서 나왔다(12-16). 모델에 맡기지 않고 코드로 보탠다."""
-    seen, lines = set(), []
+    """담당이 본 디스크가 심각 기준을 넘었는데(또는 디스크 경보가 열려 있는데) 최종 답에 수치나 정리 조치가 없으면 붙일 줄.
+    경보가 여럿 겹치면 정리 모델이 디스크를 '별건' 한 줄로 밀어내는 일이 훈련에서 나왔다(12-16). 모델에 맡기지 않고 코드로 보탠다."""
+    value, alert = {}, []
     for env in envelopes:
         for e in env.get("evidence") or []:
-            d = e.get("disk")
-            if not d or d["host"] in seen:
-                continue
-            seen.add(d["host"])
-            try:
-                high = float(d["pct"]) >= DISK_LIMIT
-            except ValueError:
-                continue
-            if high and not (d["pct"] in text and "정리" in text):
-                lines.append(f"**별건, 사람이 할 일:** [{d['host']}] 디스크 사용률 {d['pct']}% (심각 기준 {DISK_LIMIT:g}% 넘음). "
-                             "공간 정리가 필요합니다. 봇은 아무것도 지우지 않습니다.")
-    return ("\n\n" + "\n".join(lines) + "\n-# 상황실 규칙으로 붙인 줄 (디스크 심각)") if lines else ""
+            if e.get("disk"):
+                value.setdefault(e["disk"]["host"], e["disk"]["pct"])
+            for h in e.get("disk_alert") or []:
+                if h not in alert:
+                    alert.append(h)
+    lines = []
+    for host, pct in value.items():
+        try:
+            high = float(pct) >= DISK_LIMIT
+        except ValueError:
+            continue
+        if high and not (pct in text and "정리" in text):
+            lines.append(f"**별건, 사람이 할 일:** [{host}] 디스크 사용률 {pct}% (심각 기준 {DISK_LIMIT:g}% 넘음). "
+                         "공간 정리가 필요합니다. 봇은 아무것도 지우지 않습니다.")
+    for host in alert:
+        if host not in value and "정리" not in text:  # 경보만 보고 수치는 안 봄: 지어내지 않고 그대로 말한다
+            lines.append(f"**별건, 사람이 할 일:** [{host}] 디스크 경보가 열려 있습니다(지금 수치는 담당이 확인하지 않음). "
+                         "공간 정리가 필요한지 확인해 주세요. 봇은 아무것도 지우지 않습니다.")
+    return ("\n\n" + "\n".join(lines) + "\n-# 상황실 규칙으로 붙인 줄 (디스크)") if lines else ""
 
 
 def evidence_of(messages) -> list:
@@ -383,6 +399,8 @@ def evidence_of(messages) -> list:
                 e["result"] = digest(results[c["id"]])
                 if c["name"] == "get_server_status" and (d := disk_of(results[c["id"]])):
                     e["disk"] = d
+                if c["name"] == "get_recent_problems" and (hs := disk_alerts(results[c["id"]])):
+                    e["disk_alert"] = hs
             out.append(e)
     return out
 

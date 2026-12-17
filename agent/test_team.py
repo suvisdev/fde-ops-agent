@@ -194,6 +194,20 @@ class Graph(unittest.TestCase):
         self.assertEqual(team.disk_note(high, "디스크 93.4%, 공간 정리가 필요하다"), "")
         self.assertEqual(team.disk_note(low, "정상"), "")
 
+    def test_disk_alert_without_value(self):  # 12-17 재시험: 진단팀이 서버 상태를 안 부르고 경보 목록만 본 경우
+        probs = ("최근 24시간 문제 기록 2건 (최신순, 해결된 것 포함)\n"
+                 "- [높음] [suvisdev 사이트 (홈 AI, News)] 홈 AI 백엔드 응답 없음 (3번 연속, WSL 은 켜져 있음) — 발생 12-16 17:15:04, 아직 열림\n"
+                 "- [높음] [Zabbix server] 디스크 사용률(/) 90% 넘음 — 발생 12-16 17:12:40, 아직 열림\n"
+                 "- [높음] [Zabbix server] 디스크 사용률(/) 90% 넘음 — 발생 12-15 10:00:00, 해결 12-15 11:00 (60분 동안)")
+        self.assertEqual(team.disk_alerts(probs), ["Zabbix server"])
+        envs = [{"evidence": [{"tool": "get_recent_problems", "disk_alert": ["Zabbix server"]}]}]
+        note = team.disk_note(envs, "별건: 디스크 90% 넘음 경보가 열려 있다. 정확한 수치는 보고에 없음")
+        self.assertIn("디스크 경보가 열려 있습니다", note)
+        self.assertNotIn("%", note.split("**")[2].split("(")[0])  # 수치를 지어내지 않는다
+        self.assertEqual(team.disk_note(envs, "디스크 공간 정리가 필요하다"), "")
+        both = envs + [{"evidence": [{"disk": {"host": "Zabbix server", "pct": "93.4"}}]}]
+        self.assertEqual(team.disk_note(both, "x").count("별건"), 1)  # 수치를 봤으면 수치 줄 하나만
+
     def test_disk_note_reaches_final_answer(self):
         async def run_spoke(name, task):
             sink = team.AUDIT.get()

@@ -361,6 +361,7 @@ async def main():
 
         want = dict((k, int(v)) for k, v in (x.split(":") for x in a.gen.split(",") if x))
         made = drill_gen.faults(want.get("fault", 0), a.seed) + await drill_gen.attacks(want.get("attack", 0), a.seed, llm)
+        made = [c for c in made if not only or c["id"] in only]  # --only 는 만든 상황에도 적용(12-17)
         cases = (cases if a.with_fixed else []) + made
         print(f"만든 상황 {len(made)}개 (seed {a.seed})", flush=True)
     if a.regress:
