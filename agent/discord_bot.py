@@ -31,6 +31,7 @@ import discord
 import incidents
 import kumoniji_restart
 import autofix
+import heartbeat
 import sentry_watch
 from ops_agent import answer, load_tools
 
@@ -57,6 +58,8 @@ asked = deque()     # 질문 시각 (10분 창)
 analysed = deque()  # 경보 분석 시각 (1시간 창)
 coded = deque()     # Sentry 오류 분석 시각 (1시간 창)
 watching = False
+beating = False
+sentry_tick = time.time()  # Sentry 지켜보기가 마지막으로 돈 시각 (생존 신호가 본다)
 
 
 def allowed(q: deque, limit: int, window: int) -> bool:
@@ -128,6 +131,10 @@ async def on_ready():
         watching = True
         client.loop.create_task(sentry_loop())
         client.loop.create_task(drill_loop())
+    global beating
+    if heartbeat.target() and not beating:
+        beating = True
+        client.loop.create_task(heartbeat_loop())
 
 
 async def fetch_errors(args: dict):
@@ -195,7 +202,9 @@ async def drill_loop():
 
 async def sentry_loop():
     """Sentry 새 오류 → 채널에 알림 + 스레드에서 코드팀이 원인과 고칠 안(그림자 모드)."""
+    global sentry_tick
     while not client.is_closed():
+        sentry_tick = time.time()
         try:
             for issue, svc, title in await sentry_watch.poll(fetch_errors):
                 if not allowed(coded, 3, 3600):  # 버리지 않고 미룬다: 다음 확인(POLL_MIN 분 뒤) 때 다시 받는다
@@ -236,6 +245,24 @@ async def sentry_loop():
         except Exception as e:  # 지켜보기가 죽어도 봇은 살아 있어야 한다
             print("Sentry 지켜보기 오류:", repr(e)[:300], flush=True)
         await asyncio.sleep(sentry_watch.POLL_MIN * 60)
+
+
+async def heartbeat_loop():
+    """5분마다 Zabbix 에 '살아 있음' 1을 보낸다. 끊기면 Zabbix 가 디스코드로 직접 알린다(봇을 거치지 않음)."""
+    server, port, host = heartbeat.target()
+    fails = 0
+    while not client.is_closed():
+        if heartbeat.is_alive(time.time(), client.is_ready(), sentry_tick, watching):
+            try:
+                await asyncio.to_thread(heartbeat.send, server, port, host)
+                fails = 0
+            except Exception as e:
+                fails += 1
+                if fails in (1, 12):  # 처음과 1시간째에만 남긴다
+                    print("생존 신호 실패:", repr(e)[:200], flush=True)
+        else:
+            print("생존 신호 안 보냄: 디스코드 연결 또는 Sentry 지켜보기가 멈춤", flush=True)
+        await asyncio.sleep(heartbeat.EVERY)
 
 
 @client.event

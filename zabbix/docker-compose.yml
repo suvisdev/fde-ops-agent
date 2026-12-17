@@ -145,6 +145,9 @@ services:
       TZ: KST-9   # 봇이 쓰는 시각을 한국 시간으로 (slim 이미지에 시간대 파일이 없어 POSIX 형식)
       # 운영 팀 모드(bot.env 의 A2A_MODE=1)에서 담당을 A2A 로 부를 주소. 지우면 담당이 봇 안에서 돈다
       A2A_URL_ZABBIX: http://spoke-zabbix:8300/
+      # 봇 생존 신호(12-17): 5분마다 Zabbix 에 ops.bot.alive=1. 15분 끊기면 Zabbix 가 디스코드로 직접 알린다. 지우면 끈다
+      ZABBIX_TRAPPER: zabbix-server:10051
+      HEARTBEAT_HOST: Zabbix server
     volumes:
       - agentdata:/data
       - ./keys:/keys:ro   # 쿠모니지 재시작 전용 열쇠 (setup_kumoniji_restart.sh, git 무시)
