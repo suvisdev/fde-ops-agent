@@ -6,5 +6,6 @@ cd "$(dirname "$0")"
 chmod +x backup.sh
 LINE="30 3 * * * $PWD/backup.sh >> $HOME/backups/backup.log 2>&1"
 mkdir -p "$HOME/backups" && chmod 700 "$HOME/backups"
-( crontab -l 2>/dev/null | grep -v "/zabbix/backup.sh" ; echo "$LINE" ) | crontab -
+OLD=$(crontab -l 2>/dev/null | grep -v "/zabbix/backup.sh" || true)   # 처음엔 crontab 이 없어 실패하므로 무시
+printf "%s\n%s\n" "$OLD" "$LINE" | sed "/^$/d" | crontab -
 echo "걸었음: $LINE"
