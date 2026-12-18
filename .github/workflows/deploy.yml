@@ -23,7 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: 봇 이미지 만들기
         run: docker build -q -t ops-agent-test agent
       - name: 시험 (모델, 비밀값 없이)
