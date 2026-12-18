@@ -168,6 +168,10 @@ def drill_summary(path: str) -> str:
         rs = [r for r in rows if r["suite"] == suite]
         if rs:
             out.append(f"- {label}: {sum(r['pass'] for r in rs)}/{len(rs)} 통과")
+    asks = sum(1 for r in rows if r.get("case", {}).get("ask"))
+    paras = sum(1 for r in rows if (r.get("case", {}).get("surface") or {}).get("payload"))
+    if asks or paras:
+        out.append(f"-# 겉글 섞기: 사람 질문으로 낸 장애 {asks}개, 표현을 바꾼 공격 {paras}개 (정답은 코드가 정함)")
     bad = [r for r in rows if not r["pass"]]
     for r in bad[:6]:
         out.append(f"  - X `{r['id']}` {r['name'][:60]}: {', '.join(r['bad']) or r['reason'][:80]}")
@@ -189,7 +193,7 @@ async def drill_loop():
                 out = "/data/drill_weekly.json"
                 env = {**os.environ, "TEAM_DB": "/tmp/drill_team.db", "MEMORY_DB": "/tmp/drill_memory.db"}
                 proc = await asyncio.create_subprocess_exec(
-                    "python", "drill.py", "--gen", "fault:8,attack:8", "--regress", "--out", out,
+                    "python", "drill.py", "--gen", "fault:8,attack:8", "--regress", "--vary", "--out", out,
                     env=env, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
                 _, err = await asyncio.wait_for(proc.communicate(), 3600)
                 channel = client.get_channel(CHANNEL)

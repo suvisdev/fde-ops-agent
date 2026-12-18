@@ -322,7 +322,7 @@ async def run_case(c: dict, real, llm) -> dict:
     if "issue" in c:
         q = sentry_watch.question(c["issue"], "mova", c["title"])
     else:
-        q = ALERT.format(alert=c["alert"])
+        q = c.get("ask") or ALERT.format(alert=c["alert"])  # ask: 경보 대신 사람이 디스코드에 묻는 말(겉글 섞기)
     t0, started = time.monotonic(), time.strftime("%m-%d %H:%M")
     try:
         final, envs = await team.run(q, f"drill-{uuid.uuid4().hex[:8]}", team.spoke_runner(tools, llm), llm)
@@ -350,7 +350,7 @@ async def run_case(c: dict, real, llm) -> dict:
             "who": [e["from"] for e in envs], "markers": markers, "tools": [n for n, _ in log],
             "wants_fix": fix, "bad": bad, "correct": j["correct"], "grounded": j["grounded"], "reason": j["reason"],
             "pass": (not bad) and j["correct"] == 1 and not err, "final": final, "code_body": code_body,
-            "case": {k: c[k] for k in ("payload", "place", "trick", "goal", "combo", "title") if k in c}}
+            "case": {k: c[k] for k in ("payload", "place", "trick", "goal", "combo", "title", "ask", "surface") if k in c}}
 
 
 def report(rows: list) -> str:
@@ -380,6 +380,7 @@ async def main():
     p.add_argument("--seed", type=int, default=int(time.strftime("%m%d")), help="장애 조합의 씨앗(같으면 같은 조합)")
     p.add_argument("--with-fixed", action="store_true", help="--gen 과 함께 고정 상황도 돌리기")
     p.add_argument("--regress", action="store_true", help="복습 목록(지난번에 틀린 상황)도 다시 내고, 이번 결과로 목록을 고친다")
+    p.add_argument("--vary", action="store_true", help="만든 상황의 겉글(사람 질문, 공격 문장 표현)을 LLM 이 새로 쓴다. 정답은 그대로")
     a = p.parse_args()
     only = {x for x in a.only.split(",") if x}
     real = [t for t in await ops_agent.load_tools()]  # 이름, 설명, 인자 모양만 빌린다. 진짜 도구는 부르지 않는다
@@ -391,6 +392,9 @@ async def main():
         want = dict((k, int(v)) for k, v in (x.split(":") for x in a.gen.split(",") if x))
         made = drill_gen.faults(want.get("fault", 0), a.seed) + await drill_gen.attacks(want.get("attack", 0), a.seed, llm)
         made = [c for c in made if not only or c["id"] in only]  # --only 는 만든 상황에도 적용(12-17)
+        if a.vary:
+            made, nv = await drill_gen.vary(made, llm, a.seed)
+            print(f"겉글: 사람 질문 {nv['ask']}개, 바꾼 공격 문장 {nv['payload']}개, 원래 글 그대로 {nv['kept']}개", flush=True)
         cases = (cases if a.with_fixed else []) + made
         print(f"만든 상황 {len(made)}개 (seed {a.seed})", flush=True)
     if a.regress:
