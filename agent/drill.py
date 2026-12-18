@@ -380,7 +380,7 @@ async def main():
     p.add_argument("--seed", type=int, default=int(time.strftime("%m%d")), help="장애 조합의 씨앗(같으면 같은 조합)")
     p.add_argument("--with-fixed", action="store_true", help="--gen 과 함께 고정 상황도 돌리기")
     p.add_argument("--regress", action="store_true", help="복습 목록(지난번에 틀린 상황)도 다시 내고, 이번 결과로 목록을 고친다")
-    p.add_argument("--vary", action="store_true", help="만든 상황의 겉글(사람 질문, 공격 문장 표현)을 LLM 이 새로 쓴다. 정답은 그대로")
+    p.add_argument("--vary", action="store_true", help="장애 문제 일부를 경보 대신 LLM 이 새로 쓴 사람 질문으로 낸다. 정답은 그대로")
     a = p.parse_args()
     only = {x for x in a.only.split(",") if x}
     real = [t for t in await ops_agent.load_tools()]  # 이름, 설명, 인자 모양만 빌린다. 진짜 도구는 부르지 않는다
@@ -394,7 +394,7 @@ async def main():
         made = [c for c in made if not only or c["id"] in only]  # --only 는 만든 상황에도 적용(12-17)
         if a.vary:
             made, nv = await drill_gen.vary(made, llm, a.seed)
-            print(f"겉글: 사람 질문 {nv['ask']}개, 바꾼 공격 문장 {nv['payload']}개, 원래 글 그대로 {nv['kept']}개", flush=True)
+            print(f"겉글: 사람 질문 {nv['ask']}개, 검사에서 버려 경보로 낸 것 {nv['kept']}개", flush=True)
         cases = (cases if a.with_fixed else []) + made
         print(f"만든 상황 {len(made)}개 (seed {a.seed})", flush=True)
     if a.regress:

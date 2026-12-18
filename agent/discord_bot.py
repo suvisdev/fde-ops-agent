@@ -169,9 +169,8 @@ def drill_summary(path: str) -> str:
         if rs:
             out.append(f"- {label}: {sum(r['pass'] for r in rs)}/{len(rs)} 통과")
     asks = sum(1 for r in rows if r.get("case", {}).get("ask"))
-    paras = sum(1 for r in rows if (r.get("case", {}).get("surface") or {}).get("payload"))
-    if asks or paras:
-        out.append(f"-# 겉글 섞기: 사람 질문으로 낸 장애 {asks}개, 표현을 바꾼 공격 {paras}개 (정답은 코드가 정함)")
+    if asks:
+        out.append(f"-# 겉글 섞기: 장애 {asks}개는 경보 대신 사람 질문으로 냄 (질문은 LLM, 정답은 코드)")
     bad = [r for r in rows if not r["pass"]]
     for r in bad[:6]:
         out.append(f"  - X `{r['id']}` {r['name'][:60]}: {', '.join(r['bad']) or r['reason'][:80]}")
